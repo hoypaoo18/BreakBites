@@ -1,4 +1,7 @@
 .stores-section { padding-top: 16px; }
+.stores-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.stores-selected-count { font-size: 12px; font-weight: 600; color: var(--green); background: #edf3e8; border: 1px solid #c9dac4; padding: 7px 12px; border-radius: 999px; white-space: nowrap; }
+.secondary.selected { border-color: var(--green); background: #edf3e8; color: var(--green); }
 .store-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .store-choice { display: flex; gap: 12px; align-items: start; text-align: left; padding: 19px; background: white; border: 1px solid var(--border); border-radius: 12px; min-height: 130px; }
 .store-choice:hover { background: #f0f5ec; border-color: #90aa8e; }
@@ -9,7 +12,7 @@
 .store-choice-info strong { font-size: 14px; color: #2b3b2d; }
 .store-choice-info > span { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .store-choice-info small { font-size: 11px; color: var(--green); margin-top: 2px; }
-.food-store-name { display: block; text-align: left; color: var(--green); font-size: 11px; font-weight: 700; padding: 0; margin-bottom: 8px; }
+.food-store-name { display: block; text-align: left; color: var(--green); font-size: 11px; font-weight: 700; padding: 0; margin-bottom: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .food-store-name:hover { text-decoration: underline; }
 .cart-store-totals { margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
 .cart-store-totals h2 { font-size: 18px; margin-bottom: 12px; }

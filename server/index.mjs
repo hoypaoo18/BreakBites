@@ -217,6 +217,29 @@ const server = http.createServer(async (req, res) => {
         error("Order not found.", 404)
       return send(res, 200, { order: publicOrder(order) })
     }
+    if (
+      req.method === "POST" &&
+      /^\/api\/orders\/[^/]+\/cancel$/.test(path)
+    ) {
+      const id = path.split("/").at(-2)
+      const order = db.orders.find((order) => order.id === id)
+      if (!order || req.headers.authorization !== `Bearer ${order.token}`)
+        error("Order not found.", 404)
+      const parts = order.fulfillments || []
+      if (!parts.some((part) => ["queued", "preparing"].includes(part.status)))
+        error("This order can no longer be cancelled.")
+      commit(() => {
+        for (const part of parts) {
+          if (["queued", "preparing"].includes(part.status)) {
+            part.status = "cancelled"
+          }
+        }
+        order.status = aggregateStatus(parts)
+        order.amountDue = amountDue(parts)
+        order.updatedAt = new Date().toISOString()
+      })
+      return send(res, 200, { order: publicOrder(order) })
+    }
     if (path.startsWith("/api/staff/")) {
       staff(req)
       if (req.method === "GET" && path === "/api/staff/orders")

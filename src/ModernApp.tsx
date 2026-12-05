@@ -31,6 +31,24 @@ type Receipt = {
   order: Order
   token: string
 }
+type ConfirmedAction =
+  | {
+      kind: "added"
+      itemName: string
+      storeName: string
+      qty: number
+      total: number
+    }
+  | {
+      kind: "ordered"
+      orderId: string
+      customerName: string
+      total: number
+    }
+  | {
+      kind: "cancelled"
+      orderId: string
+    }
 const symbols: Record<string, string> = {
   "Rice Meals": "🍛",
   Noodles: "🍜",
@@ -96,7 +114,8 @@ export default function ModernApp() {
     useState<"menu" | "cart" | "checkout" | "orders" | "staff">("menu")
   const [menu, setMenu] = useState<FoodItem[]>([])
   const [stores, setStores] = useState<FoodStore[]>([])
-  const [selectedStore, setSelectedStore] = useState('all')
+  const [selectedStores, setSelectedStores] = useState<string[]>([])
+  const [visibleCount, setVisibleCount] = useState(8)
   const [loading, setLoading] = useState(true)
   const [menuError, setMenuError] = useState("")
   const [cart, setCart] = useState<CartLine[]>(initialCart)
@@ -112,16 +131,29 @@ export default function ModernApp() {
   const [savedOnly, setSavedOnly] = useState(false)
   const [sort, setSort] = useState("default")
   const [detail, setDetail] = useState<FoodItem | null>(null)
+  const [confirmItem, setConfirmItem] = useState<{
+    item: FoodItem
+    qty: number
+  } | null>(null)
+  const [cancelTarget, setCancelTarget] = useState<Order | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const [confirmedAction, setConfirmedAction] =
+    useState<ConfirmedAction | null>(null)
   const [name, setName] = useState(draft.name)
   const [type, setType] = useState<"takeout" | "dine-in">(draft.type)
   const [notes, setNotes] = useState(draft.notes)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState("")
   const [error, setError] = useState("")
   const [storageError, setStorageError] = useState("")
   const requestId = useRef(draft.requestId)
   const submitting = useRef(false)
   const detailRef = useRef<HTMLDialogElement>(null)
+  const confirmRef = useRef<HTMLDialogElement>(null)
+  const cancelRef = useRef<HTMLDialogElement>(null)
+  const confirmedRef = useRef<HTMLDialogElement>(null)
+  const scrollToMenuRef = useRef(false)
+  const ignoreScrollLoadUntil = useRef(0)
+  const gridEndRef = useRef<HTMLDivElement>(null)
 
   async function loadMenu() {
     setMenuError("")
@@ -157,18 +189,33 @@ export default function ModernApp() {
     }
   }, [cart, favorites, receipts, name, type, notes])
   useEffect(() => {
-    if (!message) return
-    const timer = setTimeout(() => setMessage(""), 2800)
-    return () => clearTimeout(timer)
-  }, [message])
-  useEffect(() => {
-    window.scrollTo({ top: 0 })
     setError("")
+    if (page === "menu" && scrollToMenuRef.current) {
+      scrollToMenuRef.current = false
+      ignoreScrollLoadUntil.current = Date.now() + 300
+      requestAnimationFrame(() => {
+        document.getElementById("menu")?.scrollIntoView({ behavior: "auto" })
+      })
+      return
+    }
+    window.scrollTo({ top: 0 })
   }, [page])
   useEffect(() => {
     if (detail) detailRef.current?.showModal()
     else if (detailRef.current?.open) detailRef.current.close()
   }, [detail])
+  useEffect(() => {
+    if (confirmItem) confirmRef.current?.showModal()
+    else if (confirmRef.current?.open) confirmRef.current.close()
+  }, [confirmItem])
+  useEffect(() => {
+    if (cancelTarget) cancelRef.current?.showModal()
+    else if (cancelRef.current?.open) cancelRef.current.close()
+  }, [cancelTarget])
+  useEffect(() => {
+    if (confirmedAction) confirmedRef.current?.showModal()
+    else if (confirmedRef.current?.open) confirmedRef.current.close()
+  }, [confirmedAction])
   useEffect(() => {
     if (page !== "orders") return
     let active = true
@@ -205,14 +252,56 @@ export default function ModernApp() {
     // Refresh this snapshot while the order screen is open.
   }, [page, receipts.length])
 
-  const categories = ["All", ...new Set(menu.filter(item => selectedStore === 'all' || item.storeId === selectedStore).map((item) => item.category))]
-  const storeName = (storeId?: string) => stores.find(store => store.id === storeId)?.name || 'Cafeteria counter'
-  const currentStore = stores.find(store => store.id === selectedStore)
-  function chooseStore(id: string) { setSelectedStore(id); setCategory('All'); setQuery(''); setSavedOnly(false) }
+  const categories = [
+    "All",
+    ...new Set(
+      menu
+        .filter(
+          (item) =>
+            selectedStores.length === 0 ||
+            selectedStores.includes(item.storeId),
+        )
+        .map((item) => item.category),
+    ),
+  ]
+  const storeName = (storeId?: string) =>
+    stores.find((store) => store.id === storeId)?.name || "Cafeteria counter"
+  const selectedStoreObjects = stores.filter((store) =>
+    selectedStores.includes(store.id),
+  )
+  function toggleStore(id: string) {
+    setSelectedStores((current) => {
+      const next = current.includes(id)
+        ? current.filter((entry) => entry !== id)
+        : [...current, id]
+      return next
+    })
+  }
+  function selectSingleStore(id: string) {
+    setSelectedStores([id])
+    setCategory("All")
+  }
+  function selectAllStores() {
+    setSelectedStores([])
+    setCategory("All")
+  }
+  function goToMenuSection() {
+    scrollToMenuRef.current = true
+    setPage("menu")
+  }
+  useEffect(() => {
+    if (!categories.includes(category)) {
+      setCategory("All")
+    }
+  }, [categories.join("|"), category])
+  useEffect(() => {
+    setVisibleCount(8)
+  }, [selectedStores, category, savedOnly, query, sort])
   const filtered = useMemo(() => {
     const result = menu.filter(
       (item) =>
-        (selectedStore === 'all' || item.storeId === selectedStore) &&
+        (selectedStores.length === 0 ||
+          selectedStores.includes(item.storeId)) &&
         (category === "All" || item.category === category) &&
         (!savedOnly || favorites.includes(item.id)) &&
         `${item.name} ${item.description} ${item.category} ${storeName(item.storeId)}`
@@ -222,7 +311,33 @@ export default function ModernApp() {
     if (sort === "low") result.sort((a, b) => a.price - b.price)
     if (sort === "high") result.sort((a, b) => b.price - a.price)
     return result
-  }, [menu, stores, selectedStore, category, savedOnly, favorites, query, sort])
+  }, [menu, stores, selectedStores, category, savedOnly, favorites, query, sort])
+  const availableCount = useMemo(
+    () => filtered.filter((item) => !item.soldOut).length,
+    [filtered],
+  )
+  const visibleItems = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount],
+  )
+  useEffect(() => {
+    if (page !== "menu" || visibleCount >= filtered.length) return
+    let lastY = window.scrollY
+    function handleScroll() {
+      const currentY = window.scrollY
+      const scrollingDown = currentY > lastY
+      lastY = currentY
+      if (!scrollingDown || Date.now() < ignoreScrollLoadUntil.current) return
+      const el = gridEndRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      if (rect.top <= window.innerHeight + 180) {
+        setVisibleCount((current) => Math.min(filtered.length, current + 8))
+      }
+    }
+    window.addEventListener("scroll", handleScroll, { passive: true })
+    return () => window.removeEventListener("scroll", handleScroll)
+  }, [page, visibleCount, filtered.length])
   const lines = cart.map((line) => ({
     ...line,
     item: menu.find((item) => item.id === line.id),
@@ -239,13 +354,16 @@ export default function ModernApp() {
     total: lines.filter(line => (line.item?.storeId || 'unknown') === id).reduce((sum,line) => sum + Math.round((line.item?.price || 0) * 100) * line.quantity,0) / 100,
   }))
   const invalid = lines.some((line) => !line.item || line.item.soldOut)
-  function quantity(id: string, delta: number) {
+  function quantity(id: string, delta: number, showFeedback = false) {
     if (submitting.current) return
     const item = menu.find((item) => item.id === id)
     if (delta > 0 && (!item || item.soldOut)) return
     setCart((current) => {
       const line = current.find((line) => line.id === id)
-      if (!line) return delta > 0 ? [...current, { id, quantity: 1 }] : current
+      if (!line)
+        return delta > 0
+          ? [...current, { id, quantity: Math.min(20, delta) }]
+          : current
       return current
         .map((line) =>
           line.id === id
@@ -255,7 +373,20 @@ export default function ModernApp() {
         .filter((line) => line.quantity > 0)
     })
     requestId.current = crypto.randomUUID()
-    if (delta > 0) setMessage(`${item?.name} added to cart`)
+    if (showFeedback && delta > 0 && item) {
+      setConfirmedAction({
+        kind: "added",
+        itemName: item.name,
+        storeName: storeName(item.storeId),
+        qty: delta,
+        total: item.price * delta,
+      })
+    }
+  }
+  function openAddConfirm(item: FoodItem) {
+    const currentQty = cart.find((line) => line.id === item.id)?.quantity || 0
+    if (item.soldOut || currentQty >= 20 || !!menuError) return
+    setConfirmItem({ item, qty: 1 })
   }
   function favorite(id: string) {
     setFavorites((current) =>
@@ -287,16 +418,52 @@ export default function ModernApp() {
         ...current.filter((entry) => entry.order.id !== receipt.order.id),
       ])
       setCart([])
+      setName("")
+      setType("takeout")
       setNotes("")
       requestId.current = crypto.randomUUID()
-      setPage("orders")
-      setMessage("Order sent. Waiting for staff confirmation.")
+      setConfirmedAction({
+        kind: "ordered",
+        orderId: receipt.order.id,
+        customerName: receipt.order.name,
+        total: receipt.order.total,
+      })
     } catch (err) {
       setError((err as Error).message)
       void loadMenu()
     } finally {
       submitting.current = false
       setBusy(false)
+    }
+  }
+  async function cancelOrder(order: Order) {
+    const receipt = receipts.find((entry) => entry.order.id === order.id)
+    if (!receipt || cancelling) return
+    setCancelling(true)
+    setError("")
+    try {
+      const result = await api<{ order: Order }>(
+        `/orders/${order.id}/cancel`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${receipt.token}` },
+        },
+      )
+      setReceipts((current) =>
+        current.map((entry) =>
+          entry.order.id === order.id ? { ...entry, order: result.order } : entry,
+        ),
+      )
+      setCancelTarget(null)
+      setConfirmedAction({
+        kind: "cancelled",
+        orderId: result.order.id,
+      })
+    } catch (err) {
+      setError((err as Error).message)
+      setCancelTarget(null)
+    } finally {
+      setCancelling(false)
     }
   }
   const steps = ["queued", "preparing", "ready", "completed"]
@@ -349,12 +516,6 @@ export default function ModernApp() {
           9 sample food stalls · Store names, menus, and prices need cafeteria verification.
         </p>
       </div>
-      {message && (
-        <div className="toast" role="status">
-          <Check size={17} />
-          {message}
-        </div>
-      )}
       <main id="main" className="container main-content">
         {storageError && (
           <p className="error" role="alert">
@@ -404,24 +565,55 @@ export default function ModernApp() {
               </div>
             </section>
             <section className="stores-section" aria-labelledby="stores-title">
-              <div className="section-heading"><div><h2 id="stores-title">Choose your food stall</h2><p>Browse each store’s menu or explore all 9 together.</p></div><button className="secondary" aria-pressed={selectedStore === 'all'} onClick={() => chooseStore('all')}>All stores</button></div>
+              <div className="section-heading">
+                <div>
+                  <h2 id="stores-title">Choose your food stall</h2>
+                  <p>Select one or more stalls to compare, or explore all 9 together.</p>
+                </div>
+                <div className="stores-actions">
+                  {selectedStores.length > 0 && (
+                    <span className="stores-selected-count">
+                      {selectedStores.length} {selectedStores.length === 1 ? "store" : "stores"} selected
+                    </span>
+                  )}
+                  <button
+                    className={`secondary ${selectedStores.length === 0 ? "selected" : ""}`}
+                    aria-pressed={selectedStores.length === 0}
+                    onClick={selectAllStores}
+                  >
+                    All stores
+                  </button>
+                </div>
+              </div>
               <div className="store-grid">{stores.map(store => {
                 const items = menu.filter(item => item.storeId === store.id)
                 const available = items.filter(item => !item.soldOut)
-                return <button key={store.id} className={`store-choice ${selectedStore === store.id ? 'selected' : ''}`} aria-pressed={selectedStore === store.id} onClick={() => chooseStore(store.id)}><span className="store-icon" aria-hidden="true">{store.icon}</span><span className="store-choice-info"><strong>{store.name}</strong><span>{store.description}</span><small>{available.length} available items{available.length > 0 ? ` · From ${money(Math.min(...available.map(item => item.price)))}` : ''}</small></span>{selectedStore === store.id && <Check size={17}/>}</button>
+                const isSelected = selectedStores.includes(store.id)
+                return <button key={store.id} className={`store-choice ${isSelected ? 'selected' : ''}`} aria-pressed={isSelected} onClick={() => toggleStore(store.id)}><span className="store-icon" aria-hidden="true">{store.icon}</span><span className="store-choice-info"><strong>{store.name}</strong><span>{store.description}</span><small>{available.length} available items{available.length > 0 ? ` · From ${money(Math.min(...available.map(item => item.price)))}` : ''}</small></span>{isSelected && <Check size={17}/>}</button>
               })}</div>
             </section>
             <section id="menu" className="menu-section">
               <div className="section-heading">
                 <div>
-                  <h2>{currentStore?.name || 'All stores’ menus'}</h2>
-                  <p>{currentStore?.description || 'Compare the menus and add items from different stalls to your cart.'}</p>
+                  <h2>
+                    {selectedStoreObjects.length === 0
+                      ? "All stores’ menus"
+                      : selectedStoreObjects.length === 1
+                        ? selectedStoreObjects[0].name
+                        : `${selectedStoreObjects.length} stores’ menus`}
+                  </h2>
+                  <p>
+                    {selectedStoreObjects.length === 0
+                      ? "Compare the menus and add items from different stalls to your cart."
+                      : selectedStoreObjects.length === 1
+                        ? selectedStoreObjects[0].description
+                        : `Showing menus from ${selectedStoreObjects.map((store) => store.name).join(", ")}.`}
+                  </p>
                 </div>
-                <span className="muted">{filtered.length} items</span>
               </div>
               <div className="menu-tools">
                 <label className="search">
-                  <Search size={19} />
+                  <Search size={18} />
                   <input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
@@ -434,28 +626,34 @@ export default function ModernApp() {
                       aria-label="Clear search"
                       onClick={() => setQuery("")}
                     >
-                      <X size={17} />
+                      <X size={16} />
                     </button>
                   )}
                 </label>
-                <label className="sort">
-                  <span className="sr-only">Sort menu</span>
-                  <select
-                    value={sort}
-                    onChange={(event) => setSort(event.target.value)}
+                <div className="menu-tools-controls">
+                  <div className="available-counter" aria-live="polite">
+                    <strong>{availableCount}</strong>{" "}
+                    <span>{availableCount === 1 ? "item" : "items"} available</span>
+                  </div>
+                  <label className="sort">
+                    <span className="sr-only">Sort menu</span>
+                    <select
+                      value={sort}
+                      onChange={(event) => setSort(event.target.value)}
+                    >
+                      <option value="default">Menu order</option>
+                      <option value="low">Price: low to high</option>
+                      <option value="high">Price: high to low</option>
+                    </select>
+                  </label>
+                  <button
+                    className={`saved-filter ${savedOnly ? "selected" : ""}`}
+                    aria-pressed={savedOnly}
+                    onClick={() => setSavedOnly(!savedOnly)}
                   >
-                    <option value="default">Menu order</option>
-                    <option value="low">Price: low to high</option>
-                    <option value="high">Price: high to low</option>
-                  </select>
-                </label>
-                <button
-                  className={`saved-filter ${savedOnly ? "selected" : ""}`}
-                  aria-pressed={savedOnly}
-                  onClick={() => setSavedOnly(!savedOnly)}
-                >
-                  <Heart size={16} /> Saved
-                </button>
+                    <Heart size={16} /> Saved
+                  </button>
+                </div>
               </div>
               <div className="categories" aria-label="Food categories">
                 {categories.map((value) => (
@@ -485,86 +683,124 @@ export default function ModernApp() {
                       setQuery("")
                       setCategory("All")
                       setSavedOnly(false)
-                      setSelectedStore('all')
+                      setSelectedStores([])
                     }}
                   >
                     Reset filters
                   </button>
                 </div>
               ) : (
-                <div className="food-grid">
-                  {filtered.map((item) => (
-                    <article
-                      key={item.id}
-                      className={`food-card ${
-                        item.soldOut ? "unavailable" : ""
-                      }`}
-                    >
-                      <div
-                        className={`food-art tone-${item.category.replace(/ /g, "-").toLowerCase()}`}
-                      >
-                        <button
-                          className="food-open"
-                          aria-label={`View ${item.name}`}
-                          onClick={() => setDetail(item)}
-                        >
-                          <span aria-hidden="true">
-                            {symbols[item.category] || "🍽️"}
-                          </span>
-                        </button>
-                        <button
-                          className={`favorite icon-button ${
-                            favorites.includes(item.id) ? "is-favorite" : ""
+                <>
+                  <div className="food-grid">
+                    {visibleItems.map((item) => {
+                      const inCartQty =
+                        cart.find((line) => line.id === item.id)?.quantity || 0
+                      return (
+                        <article
+                          key={item.id}
+                          className={`food-card ${
+                            item.soldOut ? "unavailable" : ""
                           }`}
-                          aria-label={`${
-                            favorites.includes(item.id) ? "Unsave" : "Save"
-                          } ${item.name}`}
-                          aria-pressed={favorites.includes(item.id)}
-                          onClick={() => favorite(item.id)}
                         >
-                          <Heart
-                            size={18}
-                            fill={
-                              favorites.includes(item.id)
-                                ? "currentColor"
-                                : "none"
-                            }
-                          />
-                        </button>
-                        {item.soldOut && (
-                          <span className="sold-out">Sold out</span>
-                        )}
-                      </div>
-                      <div className="food-body">
-                        <button className="food-store-name" onClick={() => chooseStore(item.storeId)}>{storeName(item.storeId)}</button>
-                        <span className="food-category">{item.category}</span>
-                        <button
-                          className="food-name"
-                          onClick={() => setDetail(item)}
-                        >
-                          {item.name}
-                        </button>
-                        <p>{item.description}</p>
-                        <div className="food-bottom">
-                          <strong>{money(item.price)}</strong>
-                          <button
-                            className="add-button"
-                            disabled={
-                              item.soldOut ||
-                              (cart.find((line) => line.id === item.id)
-                                ?.quantity || 0) >= 20 ||
-                              !!menuError
-                            }
-                            aria-label={`Add ${item.name} to cart`}
-                            onClick={() => quantity(item.id, 1)}
+                          <div
+                            className={`food-art tone-${item.category.replace(/ /g, "-").toLowerCase()}`}
                           >
-                            <Plus size={16} /> Add
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
+                            <button
+                              className="food-open"
+                              aria-label={`View ${item.name}`}
+                              onClick={() => setDetail(item)}
+                            >
+                              <span aria-hidden="true">
+                                {symbols[item.category] || "🍽️"}
+                              </span>
+                            </button>
+                            <button
+                              className={`favorite icon-button ${
+                                favorites.includes(item.id) ? "is-favorite" : ""
+                              }`}
+                              aria-label={`${
+                                favorites.includes(item.id) ? "Unsave" : "Save"
+                              } ${item.name}`}
+                              aria-pressed={favorites.includes(item.id)}
+                              onClick={() => favorite(item.id)}
+                            >
+                              <Heart
+                                size={16}
+                                fill={
+                                  favorites.includes(item.id)
+                                    ? "currentColor"
+                                    : "none"
+                                }
+                              />
+                            </button>
+                            {item.soldOut ? (
+                              <span className="sold-out">Sold out</span>
+                            ) : (
+                              inCartQty > 0 && (
+                                <span className="in-cart-badge">
+                                  {inCartQty} in cart
+                                </span>
+                              )
+                            )}
+                          </div>
+                          <div className="food-body">
+                            <div className="food-meta">
+                              <button
+                                className="food-store-name"
+                                onClick={() => selectSingleStore(item.storeId)}
+                              >
+                                {storeName(item.storeId)}
+                              </button>
+                              <span className="food-category">
+                                {item.category}
+                              </span>
+                            </div>
+                            <button
+                              className="food-name"
+                              onClick={() => setDetail(item)}
+                            >
+                              {item.name}
+                            </button>
+                            <p>{item.description}</p>
+                            <div className="food-bottom">
+                              <strong>{money(item.price)}</strong>
+                              <button
+                                className="add-button"
+                                disabled={
+                                  item.soldOut ||
+                                  inCartQty >= 20 ||
+                                  !!menuError
+                                }
+                                aria-label={`Add ${item.name} to cart`}
+                                onClick={() => openAddConfirm(item)}
+                              >
+                                <Plus size={15} /> Add
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                  {visibleCount < filtered.length && (
+                    <div ref={gridEndRef} className="menu-load-more">
+                      <span className="muted">
+                        Showing {visibleItems.length} of {filtered.length} items · Scroll down for more
+                      </span>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() =>
+                          setVisibleCount((current) =>
+                            Math.min(filtered.length, current + 8),
+                          )
+                        }
+                      >
+                        Show more ({Math.min(8, filtered.length - visibleItems.length)})
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </>
@@ -588,12 +824,26 @@ export default function ModernApp() {
                 </p>
               </div>
             </div>
-            {!cart.length ? (
+            {!cart.length && confirmedAction?.kind === "ordered" ? (
+              <div className="empty panel">
+                <Check size={40} />
+                <h2>Order sent!</h2>
+                <p>Your order has been submitted and is waiting for staff confirmation.</p>
+                <div className="order-actions">
+                  <button className="secondary" onClick={goToMenuSection}>
+                    Back to menu
+                  </button>
+                  <button className="primary" onClick={() => setPage("orders")}>
+                    View my orders <ArrowRight size={17} />
+                  </button>
+                </div>
+              </div>
+            ) : !cart.length ? (
               <div className="empty panel">
                 <ShoppingBag size={40} />
                 <h2>Your cart is empty</h2>
                 <p>Add something delicious from the menu.</p>
-                <button className="primary" onClick={() => setPage("menu")}>
+                <button className="primary" onClick={goToMenuSection}>
                   Browse menu <ArrowRight size={17} />
                 </button>
               </div>
@@ -667,7 +917,7 @@ export default function ModernApp() {
                       ))}
                       <button
                         className="back-link"
-                        onClick={() => setPage("menu")}
+                        onClick={goToMenuSection}
                       >
                         <Plus size={16} />
                         Add more items
@@ -839,7 +1089,7 @@ export default function ModernApp() {
                 <ReceiptText size={40} />
                 <h2>No orders yet</h2>
                 <p>Your order details will appear here after checkout.</p>
-                <button className="primary" onClick={() => setPage("menu")}>
+                <button className="primary" onClick={goToMenuSection}>
                   Browse menu
                 </button>
               </div>
@@ -887,7 +1137,7 @@ export default function ModernApp() {
                         : order.status === "ready"
                           ? "Your order is ready. Check each store below for pickup and payment."
                           : order.status === "cancelled"
-                            ? "Staff cancelled this order. Please ask at the counter for details."
+                            ? "This order was cancelled. Place a new order anytime or ask at the counter for details."
                             : order.status === "completed"
                               ? "Your available items have been collected. Check any cancelled store items below."
                               : "Stores prepare their items separately. Check the status at each stall below."}
@@ -900,12 +1150,22 @@ export default function ModernApp() {
                       <span>{(order.amountDue ?? order.total) !== order.total ? `Original total ${money(order.total)} · Active items` : 'Total across stores'}</span>
                       <strong>{money(order.amountDue ?? order.total)}</strong>
                     </div>
-                    <button
-                      className="secondary"
-                      onClick={() => window.print()}
-                    >
-                      Print order summary
-                    </button>
+                    <div className="order-actions">
+                      <button
+                        className="secondary"
+                        onClick={() => window.print()}
+                      >
+                        Print order summary
+                      </button>
+                      {["queued", "preparing"].includes(order.status) && (
+                        <button
+                          className="danger-button"
+                          onClick={() => setCancelTarget(order)}
+                        >
+                          Cancel order
+                        </button>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>
@@ -973,8 +1233,10 @@ export default function ModernApp() {
                     20
                 }
                 onClick={() => {
-                  quantity(detail.id, 1)
+                  const liveItem =
+                    menu.find((item) => item.id === detail.id) || detail
                   setDetail(null)
+                  openAddConfirm(liveItem)
                 }}
               >
                 {menu.find((item) => item.id === detail.id)?.soldOut
@@ -983,6 +1245,301 @@ export default function ModernApp() {
                 <Plus size={17} />
               </button>
             </div>
+          </>
+        )}
+      </dialog>
+      <dialog
+        ref={confirmRef}
+        onCancel={() => setConfirmItem(null)}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setConfirmItem(null)
+        }}
+        className="food-dialog confirm-dialog"
+      >
+        {confirmItem && (() => {
+          const liveItem =
+            menu.find((entry) => entry.id === confirmItem.item.id) ||
+            confirmItem.item
+          const inCartQty =
+            cart.find((line) => line.id === liveItem.id)?.quantity || 0
+          const maxAddable = Math.max(0, 20 - inCartQty)
+          const clampedQty = Math.min(confirmItem.qty, Math.max(1, maxAddable))
+          return (
+            <>
+              <button
+                className="dialog-close icon-button"
+                aria-label="Close confirmation"
+                onClick={() => setConfirmItem(null)}
+              >
+                <X size={20} />
+              </button>
+              <span className="eyebrow">Confirm item</span>
+              <h2>Add to cart?</h2>
+              <div className="confirm-item-preview">
+                <div
+                  className={`confirm-art tone-${liveItem.category.replace(/ /g, "-").toLowerCase()}`}
+                  aria-hidden="true"
+                >
+                  {symbols[liveItem.category] || "🍽️"}
+                </div>
+                <div className="confirm-item-meta">
+                  <span className="food-store-name">
+                    {storeName(liveItem.storeId)}
+                  </span>
+                  <strong>{liveItem.name}</strong>
+                  <small>
+                    {liveItem.category} · {money(liveItem.price)} each
+                  </small>
+                </div>
+              </div>
+              {liveItem.description && (
+                <p className="confirm-description">{liveItem.description}</p>
+              )}
+              <div className="confirm-qty-row">
+                <div>
+                  <span className="confirm-qty-label">Quantity</span>
+                  {inCartQty > 0 && (
+                    <small className="confirm-in-cart">
+                      {inCartQty} already in cart (max 20)
+                    </small>
+                  )}
+                </div>
+                <div className="quantity">
+                  <button
+                    type="button"
+                    disabled={clampedQty <= 1}
+                    aria-label="Decrease quantity"
+                    onClick={() =>
+                      setConfirmItem((current) =>
+                        current
+                          ? { ...current, qty: Math.max(1, current.qty - 1) }
+                          : null,
+                      )
+                    }
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span aria-live="polite">{clampedQty}</span>
+                  <button
+                    type="button"
+                    disabled={clampedQty >= maxAddable}
+                    aria-label="Increase quantity"
+                    onClick={() =>
+                      setConfirmItem((current) =>
+                        current
+                          ? {
+                              ...current,
+                              qty: Math.min(maxAddable, current.qty + 1),
+                            }
+                          : null,
+                      )
+                    }
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
+              </div>
+              <div className="confirm-total-row">
+                <span>Subtotal</span>
+                <strong>{money(liveItem.price * clampedQty)}</strong>
+              </div>
+              <div className="confirm-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setConfirmItem(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={liveItem.soldOut || maxAddable < 1 || !!menuError}
+                  onClick={() => {
+                    quantity(liveItem.id, clampedQty, true)
+                    setConfirmItem(null)
+                  }}
+                >
+                  <Check size={16} /> Confirm & Add
+                </button>
+              </div>
+            </>
+          )
+        })()}
+      </dialog>
+      <dialog
+        ref={cancelRef}
+        onCancel={() => {
+          if (!cancelling) setCancelTarget(null)
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !cancelling)
+            setCancelTarget(null)
+        }}
+        className="food-dialog confirm-dialog"
+      >
+        {cancelTarget && (
+          <>
+            <button
+              className="dialog-close icon-button"
+              aria-label="Close cancel confirmation"
+              disabled={cancelling}
+              onClick={() => setCancelTarget(null)}
+            >
+              <X size={20} />
+            </button>
+            <span className="eyebrow">{cancelTarget.id}</span>
+            <h2>Cancel this order?</h2>
+            <p className="confirm-description">
+              Order for <strong>{cancelTarget.name}</strong> (
+              {money(cancelTarget.amountDue ?? cancelTarget.total)}) will be
+              cancelled for any items still queued or preparing.
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={cancelling}
+                onClick={() => setCancelTarget(null)}
+              >
+                Keep order
+              </button>
+              <button
+                type="button"
+                className="danger-solid"
+                disabled={cancelling}
+                onClick={() => void cancelOrder(cancelTarget)}
+              >
+                {cancelling ? (
+                  <>
+                    <LoaderCircle size={16} className="spin" /> Cancelling…
+                  </>
+                ) : (
+                  "Yes, cancel order"
+                )}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
+      <dialog
+        ref={confirmedRef}
+        onCancel={() => {
+          const kind = confirmedAction?.kind
+          setConfirmedAction(null)
+          if (kind === "ordered") setPage("orders")
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            const kind = confirmedAction?.kind
+            setConfirmedAction(null)
+            if (kind === "ordered") setPage("orders")
+          }
+        }}
+        className="food-dialog confirmed-dialog"
+      >
+        {confirmedAction && (
+          <>
+            <button
+              className="dialog-close icon-button"
+              aria-label="Close confirmation"
+              onClick={() => {
+                const kind = confirmedAction.kind
+                setConfirmedAction(null)
+                if (kind === "ordered") setPage("orders")
+              }}
+            >
+              <X size={20} />
+            </button>
+            <div
+              className={`confirmed-badge ${confirmedAction.kind === "cancelled" ? "is-cancelled" : ""}`}
+              aria-hidden="true"
+            >
+              {confirmedAction.kind === "cancelled" ? (
+                <X size={24} />
+              ) : (
+                <Check size={24} />
+              )}
+            </div>
+            {confirmedAction.kind === "added" && (
+              <>
+                <span className="eyebrow">Cart updated</span>
+                <h2>Added to cart!</h2>
+                <p>
+                  {confirmedAction.qty} × <strong>{confirmedAction.itemName}</strong>{" "}
+                  from {confirmedAction.storeName} ({money(confirmedAction.total)}).
+                </p>
+                <div className="confirm-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setConfirmedAction(null)}
+                  >
+                    Continue browsing
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      setConfirmedAction(null)
+                      setPage("cart")
+                    }}
+                  >
+                    <ShoppingBag size={16} /> View cart ({count})
+                  </button>
+                </div>
+              </>
+            )}
+            {confirmedAction.kind === "ordered" && (
+              <>
+                <span className="eyebrow">{confirmedAction.orderId}</span>
+                <h2>Order sent!</h2>
+                <p>
+                  Thanks, <strong>{confirmedAction.customerName}</strong>. Your
+                  order ({money(confirmedAction.total)}) has been sent and is
+                  waiting for staff confirmation.
+                </p>
+                <div className="confirm-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setConfirmedAction(null)
+                      goToMenuSection()
+                    }}
+                  >
+                    Back to menu
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      setConfirmedAction(null)
+                      setPage("orders")
+                    }}
+                  >
+                    View my orders <ArrowRight size={16} />
+                  </button>
+                </div>
+              </>
+            )}
+            {confirmedAction.kind === "cancelled" && (
+              <>
+                <span className="eyebrow">{confirmedAction.orderId}</span>
+                <h2>Order cancelled</h2>
+                <p>
+                  Order <strong>{confirmedAction.orderId}</strong> has been
+                  cancelled.
+                </p>
+                <button
+                  type="button"
+                  className="primary full"
+                  onClick={() => setConfirmedAction(null)}
+                >
+                  Done
+                </button>
+              </>
+            )}
           </>
         )}
       </dialog>

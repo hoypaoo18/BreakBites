@@ -340,6 +340,18 @@ test("customer and staff ordering workflow", async (t) => {
     assert.equal(current.amountDue,0)
     assert.equal((await request(path,'PATCH',{storeId:'drinks',status:'preparing'},staffToken)).status,400)
   })
+  await t.test('customer can cancel their own queued or preparing order with valid token',async()=>{
+    const result=await request('/orders','POST',{...payload,requestId:randomUUID(),expectedTotal:115,items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}]})
+    assert.equal(result.status,201)
+    const created=result.value
+    assert.equal((await request('/orders/'+created.order.id+'/cancel','POST',{})).status,404)
+    assert.equal((await request('/orders/'+created.order.id+'/cancel','POST',{},'wrong')).status,404)
+    const cancelled=await request('/orders/'+created.order.id+'/cancel','POST',{},created.token)
+    assert.equal(cancelled.status,200)
+    assert.equal(cancelled.value.order.status,'cancelled')
+    assert.equal(cancelled.value.order.amountDue,0)
+    assert.equal((await request('/orders/'+created.order.id+'/cancel','POST',{},created.token)).status,400)
+  })
   await t.test(
     "logout revokes access and restart preserves orders and menu",
     async () => {
