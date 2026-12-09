@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { dirname, resolve, extname, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto"
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto"
 import { starterMenu, migrateCatalog, groupItems, aggregateStatus, amountDue } from './catalog.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const dataDir = resolve(process.env.DATA_DIR || resolve(root, "data"))
@@ -25,6 +25,38 @@ const password =
   process.env.STAFF_PASSWORD || readFileSync(passwordFile, "utf8").trim()
 const salt = randomBytes(16)
 const passwordHash = scryptSync(password, salt, 64)
+const orderLimits = JSON.parse(readFileSync(new URL('../shared/order-limits.json', import.meta.url), 'utf8'))
+const orderAttempts = new Map()
+const newOrders = new Map()
+function throttle(map, key, limit, res) {
+  const now = Date.now()
+  for (const [address, entry] of map) if (entry.until <= now) map.delete(address)
+  let entry = map.get(key)
+  if (!entry) {
+    if (map.size >= 10000) {
+      res.setHeader('Retry-After', '60')
+      error('Ordering is busy. Please try again in a minute.', 429)
+    }
+    entry = { count: 0, until: now + 60000 }
+    map.set(key, entry)
+  }
+  if (entry.count >= limit) {
+    const seconds = Math.max(1, Math.ceil((entry.until - now) / 1000))
+    res.setHeader('Retry-After', String(seconds))
+    error(`Too many order requests. Please try again in ${seconds} seconds.`, 429)
+  }
+  entry.count++
+}
+const digest = value => createHash('sha256').update(value).digest('hex')
+function fingerprint(input) {
+  return digest(JSON.stringify({
+    name: typeof input.name === 'string' ? input.name.trim() : input.name,
+    type: input.type,
+    notes: typeof input.notes === 'string' ? input.notes.trim() : input.notes,
+    items: Array.isArray(input.items) ? input.items.map(item => ({ id: item?.id, quantity: item?.quantity })) : input.items,
+    expectedTotal: input.expectedTotal,
+  }))
+}
 const sessions = new Map()
 const attempts = new Map()
 let db = existsSync(file)
@@ -49,6 +81,8 @@ function commit(change) {
 }
 if (existsSync(file) && (db.schemaVersion || 1) < 2 && !existsSync(file + '.before-stores-v2.json'))
   copyFileSync(file, file + '.before-stores-v2.json')
+if (existsSync(file) && (db.schemaVersion || 1) < 3 && !existsSync(file + '.before-affordable-menu-v3.json'))
+  copyFileSync(file, file + '.before-affordable-menu-v3.json')
 migrateCatalog(db)
 save()
 function send(res, status, value) {
@@ -85,7 +119,7 @@ function staff(req) {
     error("Please sign in again.", 401)
 }
 function publicOrder(order) {
-  const { token, requestId, ...result } = order
+  const { token, requestId, retryKeyHash, requestHash, ...result } = order
   return result
 }
 const transitions = {
@@ -127,20 +161,28 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true })
     }
     if (req.method === "POST" && path === "/api/orders") {
+      // Trust the socket address, never client-supplied forwarding headers.
+      const client = req.socket.remoteAddress
+      throttle(orderAttempts, client, 60, res)
       const input = await body(req)
       if (
         typeof input.requestId !== "string" ||
         !/^[a-zA-Z0-9-]{16,80}$/.test(input.requestId)
       )
         error("Invalid order reference.")
+      if (typeof input.retryKey !== "string" || !/^[a-f0-9]{64}$/.test(input.retryKey))
+        error("Invalid retry authorization.", 403)
       const previous = db.orders.find(
         (order) => order.requestId === input.requestId,
       )
-      if (previous)
-        return send(res, 200, {
-          order: publicOrder(previous),
-          token: previous.token,
-        })
+      if (previous) {
+        const supplied = digest(input.retryKey)
+        if (!previous.retryKeyHash || !timingSafeEqual(Buffer.from(previous.retryKeyHash, 'hex'), Buffer.from(supplied, 'hex')))
+          error('Invalid retry authorization.', 403)
+        if (previous.requestHash !== fingerprint(input))
+          error('This order reference was already used for different details. Restore the original details or start a new order.', 409)
+        return send(res, 200, { order: publicOrder(previous), token: previous.token })
+      }
       const name = typeof input.name === "string" ? input.name.trim() : ""
       if (name.length < 2 || name.length > 80)
         error("Enter your name (2–80 characters).")
@@ -150,10 +192,11 @@ const server = http.createServer(async (req, res) => {
         error("Notes must be 300 characters or fewer.")
       if (
         !Array.isArray(input.items) ||
-        !input.items.length ||
-        input.items.length > 30
+        !input.items.length
       )
         error("Add items to your order.")
+      if (input.items.length > orderLimits.maxDistinctItems)
+        error(`Maximum ${orderLimits.maxDistinctItems} different items per order. Remove an item and try again.`)
       const ids = new Set()
       const items = input.items.map((entry) => {
         if (!entry || typeof entry !== "object") error("Invalid item.")
@@ -185,6 +228,8 @@ const server = http.createServer(async (req, res) => {
         id: "LC-" + randomBytes(6).toString("hex").toUpperCase(),
         token: randomBytes(32).toString("hex"),
         requestId: input.requestId,
+        retryKeyHash: digest(input.retryKey),
+        requestHash: fingerprint(input),
         name,
         type: input.type,
         notes: input.notes.trim(),
@@ -206,6 +251,7 @@ const server = http.createServer(async (req, res) => {
           "Menu prices changed. Review the updated total and submit again.",
           409,
         )
+      throttle(newOrders, client, 10, res)
       commit(() => db.orders.unshift(order))
       return send(res, 201, { order: publicOrder(order), token: order.token })
     }
@@ -299,6 +345,7 @@ const server = http.createServer(async (req, res) => {
       ".css": "text/css",
       ".svg": "image/svg+xml",
       ".png": "image/png",
+      ".webp": "image/webp",
     }
     res.writeHead(200, {
       "Content-Type": mime[extname(target)] || "application/octet-stream",

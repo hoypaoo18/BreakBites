@@ -1,4 +1,11 @@
-﻿export type FoodItem = {
+import orderLimits from "../shared/order-limits.json"
+export const MAX_DISTINCT_ITEMS = orderLimits.maxDistinctItems
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message) }
+}
+
+export type FoodItem = {
   id: string
   name: string
   description: string
@@ -6,6 +13,8 @@
   price: number
   category: string
   soldOut: boolean
+  image?: string
+  imageTile?: number
 }
 
 export type FoodStore = {
@@ -94,7 +103,7 @@ export async function api<T>(
   }
 
   if (!response.ok)
-    throw new Error(result.error || "Something went wrong. Please try again.")
+    throw new ApiError(result.error || "Something went wrong. Please try again.", response.status)
 
   return result
 }

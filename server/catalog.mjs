@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 export const starterStores = JSON.parse(readFileSync(new URL('./stores.json', import.meta.url), 'utf8'))
+const previousMenu = JSON.parse(readFileSync(new URL('./menu-v2.json', import.meta.url), 'utf8'))
 export const starterMenu = JSON.parse(readFileSync(new URL('./menu.json', import.meta.url), 'utf8'))
 export function groupItems(items, status = 'queued') {
   const groups = new Map()
@@ -21,7 +22,7 @@ export function aggregateStatus(fulfillments) {
 export function amountDue(fulfillments) {
   return fulfillments.filter(part => part.status !== 'cancelled').reduce((sum, part) => sum + Math.round(part.total * 100), 0) / 100
 }
-export function migrateCatalog(db) {
+function migrateStores(db) {
   if ((db.schemaVersion || 1) >= 2) return false
   db.stores = starterStores.map(store => ({ ...store }))
   for (const seed of starterMenu) {
@@ -40,5 +41,24 @@ export function migrateCatalog(db) {
     order.amountDue ??= amountDue(order.fulfillments)
   }
   db.schemaVersion = 2
+  return true
+}
+
+export function migrateCatalog(db) {
+  const migratedStores = migrateStores(db)
+  if ((db.schemaVersion || 1) >= 3) return migratedStores
+  for (const seed of starterMenu) {
+    const item = db.menu.find(item => item.id === seed.id)
+    if (!item) continue
+    const previous = previousMenu.find(item => item.id === seed.id)
+    // Only replace untouched starter fields; retain staff prices and availability.
+    if (previous && item.price === previous.price) item.price = seed.price
+    for (const field of ['name', 'description', 'category']) {
+      if (!item[field] || item[field] === previous?.[field]) item[field] = seed[field]
+    }
+    item.image = seed.image
+    item.imageTile = seed.imageTile
+  }
+  db.schemaVersion = 3
   return true
 }

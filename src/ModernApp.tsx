@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import {
   api,
+  MAX_DISTINCT_ITEMS,
   money,
   statusLabel,
   type FoodStore,
@@ -24,7 +25,9 @@ import {
   type FoodItem,
   type Order,
 } from "./menu"
+import { secureReference } from "./order-reference"
 import Staff from "./Staff"
+import FoodPhoto from "./FoodPhoto"
 import OrderStores from './OrderStores'
 
 type Receipt = {
@@ -49,16 +52,6 @@ type ConfirmedAction =
       kind: "cancelled"
       orderId: string
     }
-const symbols: Record<string, string> = {
-  "Rice Meals": "🍛",
-  Noodles: "🍜",
-  Soups: "🥣",
-  Snacks: "🍘",
-  Drinks: "🥤",
-  Extras: "🍚",
-  Sandwiches: "🥪",
-  Bakery: "🥐",
-}
 function read<T>(key: string, fallback: T): T {
   try {
     return JSON.parse(localStorage.getItem(key) || "null") ?? fallback
@@ -101,11 +94,14 @@ function initialDraft() {
     name: typeof value?.name === "string" ? value.name.slice(0, 80) : "",
     notes: typeof value?.notes === "string" ? value.notes.slice(0, 300) : "",
     type: value?.type === "dine-in" ? "dine-in" as const : "takeout" as const,
+    retryKey: typeof value?.retryKey === "string" && /^[a-f0-9]{64}$/.test(value.retryKey)
+      ? value.retryKey : secureReference(),
     requestId:
+      typeof value?.retryKey === "string" && /^[a-f0-9]{64}$/.test(value.retryKey) &&
       typeof value?.requestId === "string" &&
       /^[a-zA-Z0-9-]{16,80}$/.test(value.requestId)
         ? value.requestId
-        : crypto.randomUUID(),
+        : secureReference(),
   }
 }
 export default function ModernApp() {
@@ -146,6 +142,7 @@ export default function ModernApp() {
   const [error, setError] = useState("")
   const [storageError, setStorageError] = useState("")
   const requestId = useRef(draft.requestId)
+  const retryKey = useRef(draft.retryKey)
   const submitting = useRef(false)
   const detailRef = useRef<HTMLDialogElement>(null)
   const confirmRef = useRef<HTMLDialogElement>(null)
@@ -179,7 +176,7 @@ export default function ModernApp() {
       localStorage.setItem("lian.favorites.v2", JSON.stringify(favorites))
       localStorage.setItem(
         "lian.checkout.v2",
-        JSON.stringify({ name, type, notes, requestId: requestId.current }),
+        JSON.stringify({ name, type, notes, requestId: requestId.current, retryKey: retryKey.current }),
       )
       setStorageError("")
     } catch {
@@ -353,11 +350,15 @@ export default function ModernApp() {
     id, name: storeName(id),
     total: lines.filter(line => (line.item?.storeId || 'unknown') === id).reduce((sum,line) => sum + Math.round((line.item?.price || 0) * 100) * line.quantity,0) / 100,
   }))
+  const overCartLimit = cart.length > MAX_DISTINCT_ITEMS
+  const cartLimitMessage = `Maximum ${MAX_DISTINCT_ITEMS} different items per order. Remove an item before adding another.`
   const invalid = lines.some((line) => !line.item || line.item.soldOut)
+  const cannotAddNew = (id: string) => cart.length >= MAX_DISTINCT_ITEMS && !cart.some(line => line.id === id)
   function quantity(id: string, delta: number, showFeedback = false) {
     if (submitting.current) return
     const item = menu.find((item) => item.id === id)
     if (delta > 0 && (!item || item.soldOut)) return
+    if (delta > 0 && cannotAddNew(id)) { setError(cartLimitMessage); return }
     setCart((current) => {
       const line = current.find((line) => line.id === id)
       if (!line)
@@ -372,7 +373,7 @@ export default function ModernApp() {
         )
         .filter((line) => line.quantity > 0)
     })
-    requestId.current = crypto.randomUUID()
+    requestId.current = secureReference()
     if (showFeedback && delta > 0 && item) {
       setConfirmedAction({
         kind: "added",
@@ -386,6 +387,7 @@ export default function ModernApp() {
   function openAddConfirm(item: FoodItem) {
     const currentQty = cart.find((line) => line.id === item.id)?.quantity || 0
     if (item.soldOut || currentQty >= 20 || !!menuError) return
+    if (cannotAddNew(item.id)) { setError(cartLimitMessage); return }
     setConfirmItem({ item, qty: 1 })
   }
   function favorite(id: string) {
@@ -398,6 +400,7 @@ export default function ModernApp() {
   async function placeOrder(event: React.FormEvent) {
     event.preventDefault()
     if (submitting.current || !cart.length || invalid || menuError) return
+    if (overCartLimit) { setError(cartLimitMessage); return }
     submitting.current = true
     setBusy(true)
     setError("")
@@ -411,17 +414,19 @@ export default function ModernApp() {
           items: cart,
           expectedTotal: total,
           requestId: requestId.current,
+          retryKey: retryKey.current,
         }),
       })
       setReceipts((current) => [
         receipt,
         ...current.filter((entry) => entry.order.id !== receipt.order.id),
       ])
+      retryKey.current = secureReference()
       setCart([])
       setName("")
       setType("takeout")
       setNotes("")
-      requestId.current = crypto.randomUUID()
+      requestId.current = secureReference()
       setConfirmedAction({
         kind: "ordered",
         orderId: receipt.order.id,
@@ -513,7 +518,7 @@ export default function ModernApp() {
       </header>
       <div className="container">
         <p className="sample-notice">
-          9 sample food stalls · Store names, menus, and prices need cafeteria verification.
+          9 sample food stalls · Sample prices for students and teachers. AI-generated food photos are illustrative; actual servings may differ.
         </p>
       </div>
       <main id="main" className="container main-content">
@@ -551,14 +556,14 @@ export default function ModernApp() {
                   <span>Simple ordering.</span>
                 </h1>
                 <p>
-                  Choose from 9 food stalls. Mix meals, snacks, and drinks in one cart, then collect from each stall.
+                  Budget-friendly choices for students and teachers. Mix meals, snacks, and drinks from 9 stalls, then pay and collect at each store.
                 </p>
                 <a className="primary" href="#menu">
                   Browse menu <ArrowRight size={17} />
                 </a>
               </div>
               <div className="hero-art" aria-hidden="true">
-                <span>🍛</span>
+                <FoodPhoto item={menu.find(item => item.id === "adobo")} className="hero-photo" decorative eager />
                 <div className="art-caption">
                   <UtensilsCrossed size={16} /> Made for your lunch break
                 </div>
@@ -589,7 +594,7 @@ export default function ModernApp() {
                 const items = menu.filter(item => item.storeId === store.id)
                 const available = items.filter(item => !item.soldOut)
                 const isSelected = selectedStores.includes(store.id)
-                return <button key={store.id} className={`store-choice ${isSelected ? 'selected' : ''}`} aria-pressed={isSelected} onClick={() => toggleStore(store.id)}><span className="store-icon" aria-hidden="true">{store.icon}</span><span className="store-choice-info"><strong>{store.name}</strong><span>{store.description}</span><small>{available.length} available items{available.length > 0 ? ` · From ${money(Math.min(...available.map(item => item.price)))}` : ''}</small></span>{isSelected && <Check size={17}/>}</button>
+                return <button key={store.id} className={`store-choice ${isSelected ? 'selected' : ''}`} aria-pressed={isSelected} onClick={() => toggleStore(store.id)}><span className="store-icon store-photo"><FoodPhoto item={items[0]} decorative /></span><span className="store-choice-info"><strong>{store.name}</strong><span>{store.description}</span><small>{available.length} available items{available.length > 0 ? ` · From ${money(Math.min(...available.map(item => item.price)))}` : ''}</small></span>{isSelected && <Check size={17}/>}</button>
               })}</div>
             </section>
             <section id="menu" className="menu-section">
@@ -710,9 +715,7 @@ export default function ModernApp() {
                               aria-label={`View ${item.name}`}
                               onClick={() => setDetail(item)}
                             >
-                              <span aria-hidden="true">
-                                {symbols[item.category] || "🍽️"}
-                              </span>
+                              <FoodPhoto item={item} decorative />
                             </button>
                             <button
                               className={`favorite icon-button ${
@@ -769,6 +772,7 @@ export default function ModernApp() {
                                 disabled={
                                   item.soldOut ||
                                   inCartQty >= 20 ||
+                                  cannotAddNew(item.id) ||
                                   !!menuError
                                 }
                                 aria-label={`Add ${item.name} to cart`}
@@ -855,9 +859,7 @@ export default function ModernApp() {
                       <div className="cart-store-totals"><h2>Ordering from {cartGroups.length} {cartGroups.length === 1 ? 'store' : 'stores'}</h2>{cartGroups.map(group => <div key={group.id}><span>{group.name}</span><strong>{money(group.total)}</strong></div>)}</div>
                       {lines.map((line) => (
                         <div className="cart-line" key={line.id}>
-                          <span className="cart-art" aria-hidden="true">
-                            {symbols[line.item?.category || ""] || "🍽️"}
-                          </span>
+                          <FoodPhoto item={line.item} className="cart-art" decorative />
                           <div className="cart-item-info">
                             <h3>
                               {line.item?.name || "Item no longer available"}
@@ -907,7 +909,7 @@ export default function ModernApp() {
                                     (entry) => entry.id !== line.id,
                                   ),
                                 )
-                                requestId.current = crypto.randomUUID()
+                                requestId.current = secureReference()
                               }}
                             >
                               <Trash2 size={17} />
@@ -942,7 +944,7 @@ export default function ModernApp() {
                           placeholder="Name for your order"
                           onChange={(event) => {
                             setName(event.target.value)
-                            requestId.current = crypto.randomUUID()
+                            requestId.current = secureReference()
                           }}
                         />
                       </label>
@@ -961,7 +963,7 @@ export default function ModernApp() {
                                 checked={type === value}
                                 onChange={() => {
                                   setType(value)
-                                  requestId.current = crypto.randomUUID()
+                                  requestId.current = secureReference()
                                 }}
                               />
                               <span>
@@ -987,7 +989,7 @@ export default function ModernApp() {
                           placeholder="Any requests? Staff will confirm what is possible."
                           onChange={(event) => {
                             setNotes(event.target.value)
-                            requestId.current = crypto.randomUUID()
+                            requestId.current = secureReference()
                           }}
                         />
                       </label>
@@ -1035,6 +1037,7 @@ export default function ModernApp() {
                   <p className="payment-note">
                     Pay and collect at each store · No online payment
                   </p>
+                  {cart.length >= MAX_DISTINCT_ITEMS && <p className="text-error" role="status">{cartLimitMessage}</p>}
                   {invalid && (
                     <p className="text-error">
                       Remove unavailable items to continue.
@@ -1043,7 +1046,7 @@ export default function ModernApp() {
                   {page === "cart" ? (
                     <button
                       className="primary full"
-                      disabled={invalid || loading || !!menuError}
+                      disabled={invalid || overCartLimit || loading || !!menuError}
                       onClick={() => setPage("checkout")}
                     >
                       Continue to checkout <ArrowRight size={17} />
@@ -1053,7 +1056,7 @@ export default function ModernApp() {
                       className="primary full"
                       type="submit"
                       form="checkout-form"
-                      disabled={busy || invalid || !!menuError}
+                      disabled={busy || invalid || overCartLimit || !!menuError}
                     >
                       {busy ? (
                         <>
@@ -1206,9 +1209,7 @@ export default function ModernApp() {
             >
               <X size={20} />
             </button>
-            <div className="detail-art" aria-hidden="true">
-              {symbols[detail.category]}
-            </div>
+            <FoodPhoto item={detail} className="detail-art" />
             <span className="eyebrow">{detail.category}</span>
             <h2>{detail.name}</h2>
             <p className="food-store-name">{storeName(detail.storeId)}</p>
@@ -1276,12 +1277,7 @@ export default function ModernApp() {
               <span className="eyebrow">Confirm item</span>
               <h2>Add to cart?</h2>
               <div className="confirm-item-preview">
-                <div
-                  className={`confirm-art tone-${liveItem.category.replace(/ /g, "-").toLowerCase()}`}
-                  aria-hidden="true"
-                >
-                  {symbols[liveItem.category] || "🍽️"}
-                </div>
+                <FoodPhoto item={liveItem} className="confirm-art" decorative />
                 <div className="confirm-item-meta">
                   <span className="food-store-name">
                     {storeName(liveItem.storeId)}
@@ -1354,7 +1350,7 @@ export default function ModernApp() {
                 <button
                   type="button"
                   className="primary"
-                  disabled={liveItem.soldOut || maxAddable < 1 || !!menuError}
+                  disabled={liveItem.soldOut || maxAddable < 1 || cannotAddNew(liveItem.id) || !!menuError}
                   onClick={() => {
                     quantity(liveItem.id, clampedQty, true)
                     setConfirmItem(null)

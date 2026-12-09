@@ -3,289 +3,353 @@
     "id": "adobo",
     "storeId": "kitchen",
     "name": "Chicken Adobo",
-    "price": 85,
+    "price": 60,
     "category": "Rice Meals",
-    "description": "Chicken simmered in soy sauce and vinegar, served with rice.",
-    "soldOut": false
+    "description": "One student-size chicken adobo serving with steamed rice. Soy-vinegar sauce.",
+    "soldOut": false,
+    "image": "/food/kitchen.webp",
+    "imageTile": 0
   },
   {
     "id": "menudo",
     "storeId": "kitchen",
     "name": "Pork Menudo",
-    "price": 80,
+    "price": 55,
     "category": "Rice Meals",
-    "description": "Pork, potatoes and carrots in tomato sauce, served with rice.",
-    "soldOut": false
+    "description": "A regular serving of pork, potatoes and carrots in tomato sauce with rice.",
+    "soldOut": false,
+    "image": "/food/kitchen.webp",
+    "imageTile": 1
   },
   {
     "id": "pinakbet",
     "storeId": "kitchen",
     "name": "Pinakbet with Rice",
-    "price": 60,
+    "price": 40,
     "category": "Rice Meals",
-    "description": "Mixed vegetables with shrimp paste, served with rice.",
-    "soldOut": false
+    "description": "Mixed squash, eggplant, okra and string beans with rice. Cooked with shrimp paste.",
+    "soldOut": false,
+    "image": "/food/kitchen.webp",
+    "imageTile": 2
   },
   {
     "id": "rice",
     "storeId": "kitchen",
     "name": "Extra Rice",
-    "price": 15,
+    "price": 10,
     "category": "Extras",
-    "description": "One serving of steamed rice.",
-    "soldOut": false
+    "description": "One scoop of steamed white rice. Add to any meal or soup.",
+    "soldOut": false,
+    "image": "/food/kitchen.webp",
+    "imageTile": 3
   },
   {
     "id": "tapsilog",
     "storeId": "silog",
     "name": "Beef Tapsilog",
-    "price": 95,
+    "price": 70,
     "category": "Rice Meals",
-    "description": "Beef tapa, garlic rice and a fried egg.",
-    "soldOut": false
+    "description": "A small serving of beef tapa with garlic rice and one fried egg.",
+    "soldOut": false,
+    "image": "/food/silog.webp",
+    "imageTile": 0
   },
   {
     "id": "longsilog",
     "storeId": "silog",
     "name": "Longsilog",
-    "price": 75,
+    "price": 55,
     "category": "Rice Meals",
-    "description": "Longganisa, garlic rice and a fried egg.",
-    "soldOut": false
+    "description": "Two small longganisa sausages with garlic rice and one fried egg.",
+    "soldOut": false,
+    "image": "/food/silog.webp",
+    "imageTile": 1
   },
   {
     "id": "tocilog",
     "storeId": "silog",
     "name": "Tocilog",
-    "price": 80,
+    "price": 55,
     "category": "Rice Meals",
-    "description": "Sweet pork tocino, garlic rice and a fried egg.",
-    "soldOut": false
+    "description": "A small serving of sweet pork tocino with garlic rice and one fried egg.",
+    "soldOut": false,
+    "image": "/food/silog.webp",
+    "imageTile": 2
   },
   {
     "id": "hotsilog",
     "storeId": "silog",
     "name": "Hotsilog",
-    "price": 65,
+    "price": 45,
     "category": "Rice Meals",
-    "description": "Hotdog, garlic rice and a fried egg.",
-    "soldOut": false
+    "description": "Two small hotdogs with garlic rice and one fried egg.",
+    "soldOut": false,
+    "image": "/food/silog.webp",
+    "imageTile": 3
   },
   {
     "id": "lomi",
     "storeId": "noodles",
     "name": "Lomi",
-    "price": 65,
+    "price": 45,
     "category": "Noodles",
-    "description": "Thick egg noodles in a savory broth with egg and vegetables.",
-    "soldOut": false
+    "description": "One regular bowl of thick egg noodles with egg and vegetables.",
+    "soldOut": false,
+    "image": "/food/noodles.webp",
+    "imageTile": 0
   },
   {
     "id": "bihon",
     "storeId": "noodles",
     "name": "Pancit Bihon",
-    "price": 55,
+    "price": 35,
     "category": "Noodles",
-    "description": "Rice noodles with vegetables and chicken.",
-    "soldOut": false
+    "description": "One regular plate of rice noodles with vegetables and chicken.",
+    "soldOut": false,
+    "image": "/food/noodles.webp",
+    "imageTile": 1
   },
   {
     "id": "canton",
     "storeId": "noodles",
     "name": "Pancit Canton",
-    "price": 60,
+    "price": 40,
     "category": "Noodles",
-    "description": "Stir-fried egg noodles with vegetables and chicken.",
-    "soldOut": false
+    "description": "One regular plate of stir-fried egg noodles with vegetables and chicken.",
+    "soldOut": false,
+    "image": "/food/noodles.webp",
+    "imageTile": 2
   },
   {
     "id": "mami",
     "storeId": "noodles",
     "name": "Chicken Mami",
-    "price": 55,
+    "price": 40,
     "category": "Noodles",
-    "description": "Chicken noodle soup with vegetables.",
-    "soldOut": false
+    "description": "One regular bowl of chicken noodle soup with cabbage.",
+    "soldOut": false,
+    "image": "/food/noodles.webp",
+    "imageTile": 3
   },
   {
     "id": "tinola",
     "storeId": "soups",
     "name": "Chicken Tinola",
-    "price": 75,
+    "price": 50,
     "category": "Soups",
-    "description": "Chicken soup with green papaya and ginger. Rice sold separately.",
-    "soldOut": false
+    "description": "One bowl of chicken soup with green papaya, ginger and leafy greens. Rice is separate.",
+    "soldOut": false,
+    "image": "/food/soups.webp",
+    "imageTile": 0
   },
   {
     "id": "sinigang",
     "storeId": "soups",
     "name": "Pork Sinigang",
-    "price": 85,
+    "price": 60,
     "category": "Soups",
-    "description": "Pork and vegetables in tamarind broth. Rice sold separately.",
-    "soldOut": false
+    "description": "One bowl of pork and vegetables in tamarind broth. Rice is separate.",
+    "soldOut": false,
+    "image": "/food/soups.webp",
+    "imageTile": 1
   },
   {
     "id": "arroz-caldo",
     "storeId": "soups",
     "name": "Arroz Caldo",
-    "price": 45,
+    "price": 30,
     "category": "Soups",
-    "description": "Chicken rice porridge with ginger.",
-    "soldOut": false
+    "description": "One regular bowl of chicken rice porridge with ginger and spring onion.",
+    "soldOut": false,
+    "image": "/food/soups.webp",
+    "imageTile": 2
   },
   {
     "id": "monggo",
     "storeId": "soups",
     "name": "Ginisang Monggo",
-    "price": 45,
+    "price": 30,
     "category": "Soups",
-    "description": "Mung bean stew with leafy vegetables. Rice sold separately.",
-    "soldOut": false
+    "description": "One bowl of mung bean stew with leafy greens. Rice is separate; ask staff about ingredients.",
+    "soldOut": false,
+    "image": "/food/soups.webp",
+    "imageTile": 3
   },
   {
     "id": "puto",
     "storeId": "merienda",
     "name": "Puto (3 pieces)",
-    "price": 25,
+    "price": 20,
     "category": "Snacks",
-    "description": "Three steamed rice cakes for a light snack.",
-    "soldOut": false
+    "description": "Three small steamed rice cakes. A simple snack between classes.",
+    "soldOut": false,
+    "image": "/food/merienda.webp",
+    "imageTile": 0
   },
   {
     "id": "bibingka",
     "storeId": "merienda",
     "name": "Bibingka",
-    "price": 35,
+    "price": 25,
     "category": "Snacks",
-    "description": "A serving of soft rice cake with coconut.",
-    "soldOut": true
+    "description": "One small rice cake with coconut, served on a banana leaf.",
+    "soldOut": true,
+    "image": "/food/merienda.webp",
+    "imageTile": 1
   },
   {
     "id": "suman",
     "storeId": "merienda",
     "name": "Suman (2 pieces)",
-    "price": 30,
+    "price": 20,
     "category": "Snacks",
-    "description": "Two sticky rice rolls wrapped in banana leaves.",
-    "soldOut": false
+    "description": "Two small sticky rice rolls wrapped in banana leaves.",
+    "soldOut": false,
+    "image": "/food/merienda.webp",
+    "imageTile": 2
   },
   {
     "id": "kutsinta",
     "storeId": "merienda",
     "name": "Kutsinta (3 pieces)",
-    "price": 25,
+    "price": 20,
     "category": "Snacks",
-    "description": "Three rice cakes served with grated coconut.",
-    "soldOut": false
+    "description": "Three small rice cakes with grated coconut.",
+    "soldOut": false,
+    "image": "/food/merienda.webp",
+    "imageTile": 3
   },
   {
     "id": "buko",
     "storeId": "drinks",
     "name": "Buko Juice",
-    "price": 25,
+    "price": 20,
     "category": "Drinks",
-    "description": "A cup of young coconut juice.",
-    "soldOut": false
+    "description": "One 250 ml cup of young coconut juice with coconut strips.",
+    "soldOut": false,
+    "image": "/food/drinks.webp",
+    "imageTile": 0
   },
   {
     "id": "water",
     "storeId": "drinks",
     "name": "Bottled Water (500 ml)",
-    "price": 20,
+    "price": 15,
     "category": "Drinks",
     "description": "One 500 ml bottle of drinking water.",
-    "soldOut": false
+    "soldOut": false,
+    "image": "/food/drinks.webp",
+    "imageTile": 1
   },
   {
     "id": "iced-tea",
     "storeId": "drinks",
     "name": "Iced Tea",
-    "price": 25,
+    "price": 15,
     "category": "Drinks",
-    "description": "A cup of chilled iced tea.",
-    "soldOut": false
+    "description": "One 250 ml cup of iced tea.",
+    "soldOut": false,
+    "image": "/food/drinks.webp",
+    "imageTile": 2
   },
   {
     "id": "calamansi",
     "storeId": "drinks",
     "name": "Calamansi Juice",
-    "price": 25,
+    "price": 20,
     "category": "Drinks",
-    "description": "A cup of chilled calamansi juice.",
-    "soldOut": false
+    "description": "One 250 ml cup of calamansi juice with ice.",
+    "soldOut": false,
+    "image": "/food/drinks.webp",
+    "imageTile": 3
   },
   {
     "id": "inasal",
     "storeId": "grill",
     "name": "Chicken Inasal",
-    "price": 100,
+    "price": 75,
     "category": "Rice Meals",
-    "description": "Grilled chicken served with steamed rice.",
-    "soldOut": false
+    "description": "One small grilled chicken portion with steamed rice.",
+    "soldOut": false,
+    "image": "/food/grill.webp",
+    "imageTile": 0
   },
   {
     "id": "pork-bbq",
     "storeId": "grill",
     "name": "Pork Barbecue Meal",
-    "price": 80,
+    "price": 55,
     "category": "Rice Meals",
-    "description": "Two pork barbecue skewers served with rice.",
-    "soldOut": false
+    "description": "Two small pork barbecue skewers with steamed rice.",
+    "soldOut": false,
+    "image": "/food/grill.webp",
+    "imageTile": 1
   },
   {
     "id": "liempo",
     "storeId": "grill",
     "name": "Grilled Liempo",
-    "price": 110,
+    "price": 75,
     "category": "Rice Meals",
-    "description": "Grilled pork belly served with rice and dipping sauce.",
-    "soldOut": false
+    "description": "One regular serving of grilled pork belly with rice and dipping sauce.",
+    "soldOut": false,
+    "image": "/food/grill.webp",
+    "imageTile": 2
   },
   {
     "id": "chicken-bbq",
     "storeId": "grill",
     "name": "Chicken Barbecue Meal",
-    "price": 95,
+    "price": 65,
     "category": "Rice Meals",
-    "description": "Chicken barbecue served with rice.",
-    "soldOut": false
+    "description": "One small chicken barbecue portion with steamed rice.",
+    "soldOut": false,
+    "image": "/food/grill.webp",
+    "imageTile": 3
   },
   {
     "id": "egg-sandwich",
     "storeId": "sandwiches",
     "name": "Egg Sandwich",
-    "price": 35,
+    "price": 25,
     "category": "Sandwiches",
     "description": "Egg filling between two slices of bread.",
-    "soldOut": false
+    "soldOut": false,
+    "image": "/food/sandwiches.webp",
+    "imageTile": 0
   },
   {
     "id": "tuna-sandwich",
     "storeId": "sandwiches",
     "name": "Tuna Sandwich",
-    "price": 45,
+    "price": 35,
     "category": "Sandwiches",
     "description": "Tuna filling between two slices of bread.",
-    "soldOut": false
+    "soldOut": false,
+    "image": "/food/sandwiches.webp",
+    "imageTile": 1
   },
   {
     "id": "ham-cheese",
     "storeId": "sandwiches",
     "name": "Ham and Cheese Sandwich",
-    "price": 50,
+    "price": 35,
     "category": "Sandwiches",
     "description": "Ham and cheese between two slices of bread.",
-    "soldOut": false
+    "soldOut": false,
+    "image": "/food/sandwiches.webp",
+    "imageTile": 2
   },
   {
     "id": "burger",
     "storeId": "sandwiches",
     "name": "Classic Burger",
-    "price": 55,
+    "price": 40,
     "category": "Sandwiches",
-    "description": "A burger patty with lettuce and sauce in a bun.",
-    "soldOut": false
+    "description": "One small burger with a patty, lettuce and sauce.",
+    "soldOut": false,
+    "image": "/food/sandwiches.webp",
+    "imageTile": 3
   },
   {
     "id": "pandesal",
@@ -293,34 +357,42 @@
     "name": "Pandesal (3 pieces)",
     "price": 15,
     "category": "Bakery",
-    "description": "Three soft bread rolls.",
-    "soldOut": false
+    "description": "Three small soft bread rolls.",
+    "soldOut": false,
+    "image": "/food/bakery.webp",
+    "imageTile": 0
   },
   {
     "id": "ensaymada",
     "storeId": "bakery",
     "name": "Ensaymada",
-    "price": 30,
+    "price": 25,
     "category": "Bakery",
-    "description": "One soft sweet bun with butter, sugar and cheese.",
-    "soldOut": false
+    "description": "One small sweet bun with butter, sugar and cheese.",
+    "soldOut": false,
+    "image": "/food/bakery.webp",
+    "imageTile": 1
   },
   {
     "id": "banana-bread",
     "storeId": "bakery",
     "name": "Banana Bread",
-    "price": 30,
+    "price": 20,
     "category": "Bakery",
-    "description": "One slice of banana bread.",
-    "soldOut": false
+    "description": "One regular slice of banana bread.",
+    "soldOut": false,
+    "image": "/food/bakery.webp",
+    "imageTile": 2
   },
   {
     "id": "mamon",
     "storeId": "bakery",
     "name": "Mamon",
-    "price": 25,
+    "price": 20,
     "category": "Bakery",
-    "description": "One soft sponge cake.",
-    "soldOut": false
+    "description": "One small soft sponge cake.",
+    "soldOut": false,
+    "image": "/food/bakery.webp",
+    "imageTile": 3
   }
 ]

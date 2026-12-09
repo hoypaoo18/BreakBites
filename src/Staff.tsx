@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { ChefHat, LoaderCircle, LogOut, RefreshCw } from "lucide-react"
 import {
   api,
+  ApiError,
   money,
   statusLabel,
   orderStores,
@@ -37,6 +38,15 @@ export default function Staff({
   const [busy, setBusy] = useState("")
   const [updated, setUpdated] = useState("")
   const auth = { Authorization: `Bearer ${token}` }
+  function handleError(err: unknown) {
+    if (err instanceof ApiError && err.status === 401) {
+      setToken("")
+      setOrders([])
+      setUpdated("")
+      try { sessionStorage.removeItem("lian.staff") } catch {}
+    }
+    setError((err as Error).message)
+  }
   async function refresh() {
     try {
       const result = await api<{ orders: Order[] }>("/staff/orders", {
@@ -46,7 +56,7 @@ export default function Staff({
       setUpdated(new Date().toLocaleTimeString("en-PH"))
       setError("")
     } catch (err) {
-      setError((err as Error).message)
+      handleError(err)
     }
   }
   useEffect(() => {
@@ -62,7 +72,7 @@ export default function Staff({
           setUpdated(new Date().toLocaleTimeString("en-PH"))
         }
       } catch (err) {
-        if (active) setError((err as Error).message)
+        if (active) handleError(err)
       }
     }
     void poll()
@@ -87,7 +97,7 @@ export default function Staff({
         sessionStorage.setItem("lian.staff", result.token)
       } catch {}
     } catch (err) {
-      setError((err as Error).message)
+      handleError(err)
     } finally {
       setBusy("")
     }
@@ -104,7 +114,7 @@ export default function Staff({
       })
       await refresh()
     } catch (err) {
-      setError((err as Error).message)
+      handleError(err)
     } finally {
       setBusy("")
     }
@@ -122,7 +132,7 @@ export default function Staff({
       await onMenuChange()
       return true
     } catch (err) {
-      setError((err as Error).message)
+      handleError(err)
       return false
     } finally {
       setBusy("")

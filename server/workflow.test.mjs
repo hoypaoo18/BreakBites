@@ -70,15 +70,16 @@ test("customer and staff ordering workflow", async (t) => {
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     })
-    return { status: response.status, value: await response.json() }
+    return { status: response.status, value: await response.json(), retryAfter: response.headers.get("retry-after") }
   }
   const payload = {
     requestId: randomUUID(),
+    retryKey: randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
     name: "Workflow Check",
     type: "takeout",
     notes: "No utensils",
     items: [{ id: "adobo", quantity: 2, price: 1 }],
-    expectedTotal: 170,
+    expectedTotal: 120,
   }
   let receipt, staffToken
   await t.test(
@@ -141,8 +142,8 @@ test("customer and staff ordering workflow", async (t) => {
       const result = await request("/orders", "POST", payload)
       assert.equal(result.status, 201)
       receipt = result.value
-      assert.equal(receipt.order.total, 170)
-      assert.equal(receipt.order.items[0].price, 85)
+      assert.equal(receipt.order.total, 120)
+      assert.equal(receipt.order.items[0].price, 60)
       assert.equal(receipt.order.status, "queued")
       const duplicate = await request("/orders", "POST", payload)
       assert.equal(duplicate.status, 200)
@@ -180,6 +181,39 @@ test("customer and staff ordering workflow", async (t) => {
       assert.equal(orders.value.orders[0].token, undefined)
     },
   )
+  await t.test('retry authorization blocks reference-only theft and changed payloads', async () => {
+    for (const retryKey of [undefined, 'a'.repeat(64)]) {
+      const result = await request('/orders', 'POST', { ...payload, retryKey })
+      assert.equal(result.status, 403)
+      assert.equal(result.value.token, undefined)
+      assert.equal(result.value.order, undefined)
+    }
+    const changed = await request('/orders', 'POST', { ...payload, name: 'Someone else' })
+    assert.equal(changed.status, 409)
+    assert.equal(changed.value.token, undefined)
+    const retry = await request('/orders', 'POST', payload)
+    assert.equal(retry.status, 200)
+    assert.equal(retry.value.token, receipt.token)
+    for (const key of ['retryKeyHash', 'requestHash', 'retryKey', 'requestId'])
+      assert.equal(retry.value.order[key], undefined)
+    const staffOrders = await request('/staff/orders', 'GET', undefined, staffToken)
+    assert.equal(staffOrders.value.orders[0].retryKeyHash, undefined)
+    assert.equal(staffOrders.value.orders[0].requestHash, undefined)
+  })
+  await t.test('30 distinct items are accepted and 31 receive a precise limit error', async () => {
+    const menu = await request('/menu')
+    const available = menu.value.items.filter(item => !item.soldOut)
+    for (const count of [31, 30]) {
+      const selected = available.slice(0, count)
+      const result = await request('/orders', 'POST', {
+        ...payload, requestId: randomUUID(),
+        items: selected.map(item => ({ id: item.id, quantity: 1 })),
+        expectedTotal: selected.reduce((total, item) => total + item.price, 0),
+      })
+      assert.equal(result.status, count === 30 ? 201 : 400)
+      if (count === 31) assert.match(result.value.error, /Maximum 30 different items/)
+    }
+  })
   await t.test(
     "staff menu edits persist and cannot change an existing order total",
     async () => {
@@ -220,6 +254,7 @@ test("customer and staff ordering workflow", async (t) => {
           await request("/orders", "POST", {
             ...payload,
             requestId: randomUUID(),
+    retryKey: randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
           })
         ).status,
         409,
@@ -233,7 +268,7 @@ test("customer and staff ordering workflow", async (t) => {
             receipt.token,
           )
         ).value.order.total,
-        170,
+        120,
       )
       assert.equal(
         (
@@ -251,6 +286,7 @@ test("customer and staff ordering workflow", async (t) => {
           await request("/orders", "POST", {
             ...payload,
             requestId: randomUUID(),
+    retryKey: randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
             expectedTotal: 180,
           })
         ).status,
@@ -295,7 +331,7 @@ test("customer and staff ordering workflow", async (t) => {
   )
   await t.test('mixed-store orders keep separate prices, identities and readiness', async () => {
     const result = await request('/orders','POST',{
-      ...payload, requestId: randomUUID(), expectedTotal: 135,
+      ...payload, requestId: randomUUID(), expectedTotal: 100,
       items: [{id:'tapsilog',quantity:1,storeId:'drinks'}, {id:'water',quantity:2}],
     })
     assert.equal(result.status,201)
@@ -304,8 +340,8 @@ test("customer and staff ordering workflow", async (t) => {
     assert.equal(mixed.order.items[0].storeId,'silog')
     assert.equal(mixed.order.items[0].storeName,'Silog Station')
     assert.equal(mixed.order.items[1].storeId,'drinks')
-    assert.equal(mixed.order.total,135)
-    assert.equal(mixed.order.amountDue,135)
+    assert.equal(mixed.order.total,100)
+    assert.equal(mixed.order.amountDue,100)
     const path='/staff/orders/'+mixed.order.id
     assert.equal((await request(path,'PATCH',{status:'preparing'},staffToken)).status,400)
     assert.equal((await request(path,'PATCH',{storeId:'kitchen',status:'preparing'},staffToken)).status,400)
@@ -325,14 +361,14 @@ test("customer and staff ordering workflow", async (t) => {
     assert.equal((await request('/orders/'+mixed.order.id,'GET',undefined,mixed.token)).value.order.status,'completed')
   })
   await t.test('cancelling one store preserves the other order and adjusts the payable total',async()=>{
-    const result=await request('/orders','POST',{...payload,requestId:randomUUID(),expectedTotal:115,items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}]})
+    const result=await request('/orders','POST',{...payload,requestId:randomUUID(),expectedTotal:85,items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}]})
     const mixed=result.value
     const path='/staff/orders/'+mixed.order.id
     await request(path,'PATCH',{storeId:'drinks',status:'cancelled'},staffToken)
     let current=(await request('/orders/'+mixed.order.id,'GET',undefined,mixed.token)).value.order
     assert.equal(current.status,'queued')
-    assert.equal(current.total,115)
-    assert.equal(current.amountDue,95)
+    assert.equal(current.total,85)
+    assert.equal(current.amountDue,70)
     assert.equal(current.fulfillments.find(part=>part.storeId==='silog').status,'queued')
     await request(path,'PATCH',{storeId:'silog',status:'cancelled'},staffToken)
     current=(await request('/orders/'+mixed.order.id,'GET',undefined,mixed.token)).value.order
@@ -341,7 +377,7 @@ test("customer and staff ordering workflow", async (t) => {
     assert.equal((await request(path,'PATCH',{storeId:'drinks',status:'preparing'},staffToken)).status,400)
   })
   await t.test('customer can cancel their own queued or preparing order with valid token',async()=>{
-    const result=await request('/orders','POST',{...payload,requestId:randomUUID(),expectedTotal:115,items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}]})
+    const result=await request('/orders','POST',{...payload,requestId:randomUUID(),expectedTotal:85,items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}]})
     assert.equal(result.status,201)
     const created=result.value
     assert.equal((await request('/orders/'+created.order.id+'/cancel','POST',{})).status,404)
@@ -372,7 +408,7 @@ test("customer and staff ordering workflow", async (t) => {
         receipt.token,
       )
       assert.equal(order.value.order.status, "completed")
-      assert.equal(order.value.order.total, 170)
+      assert.equal(order.value.order.total, 120)
       const menu = await request("/menu")
       const adobo = menu.value.items.find((item) => item.id === "adobo")
       assert.equal(adobo.price, 90)
@@ -383,4 +419,33 @@ test("customer and staff ordering workflow", async (t) => {
       )
     },
   )
+  await t.test('rapid submissions are limited while authorized retries remain safe', async () => {
+    await stop()
+    await start()
+    let firstPayload, firstReceipt
+    for (let i = 0; i < 25; i++) {
+      const input = { ...payload, requestId: randomUUID(), items: [{ id: 'water', quantity: 1 }], expectedTotal: 15 }
+      const result = await request('/orders', 'POST', input)
+      assert.equal(result.status, i < 10 ? 201 : 429)
+      if (i === 0) { firstPayload = input; firstReceipt = result.value }
+      if (i >= 10) {
+        assert.ok(Number(result.retryAfter) >= 1)
+        assert.match(result.value.error, /Too many order requests/)
+      }
+    }
+    const retry = await request('/orders', 'POST', firstPayload)
+    assert.equal(retry.status, 200)
+    assert.equal(retry.value.order.id, firstReceipt.order.id)
+    assert.equal(retry.value.token, firstReceipt.token)
+    // The broader attempt limit also throttles malformed/replayed requests.
+    let limited
+    for (let i = 0; i < 60; i++) {
+      limited = await request('/orders', 'POST', {})
+      if (limited.status === 429) break
+    }
+    assert.equal(limited.status, 429)
+    assert.ok(Number(limited.retryAfter) >= 1)
+    assert.equal((await request('/menu')).status, 200)
+    assert.equal((await request('/staff/login', 'POST', { password })).status, 200)
+  })
 })

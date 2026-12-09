@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {migrateCatalog,starterMenu} from './catalog.mjs'
+import {readFileSync,existsSync} from 'node:fs'
 
 test('store migration preserves edited prices and historical orders and runs once',()=>{
   const old={menu:[{...starterMenu.find(item=>item.id==='adobo'),price:92,soldOut:true}],orders:[{
@@ -21,4 +22,34 @@ test('store migration preserves edited prices and historical orders and runs onc
   const snapshot=JSON.stringify(old)
   assert.equal(migrateCatalog(old),false)
   assert.equal(JSON.stringify(old),snapshot)
+})
+
+test('affordable menu migration changes starter prices but preserves staff edits and historical orders', () => {
+  const previous = JSON.parse(readFileSync(new URL('./menu-v2.json', import.meta.url), 'utf8'))
+  const db = { schemaVersion: 2, stores: [{id:'custom-store', name:'Custom store'}], menu: structuredClone(previous), orders: [{
+    id:'saved-order',token:'keep-token',requestId:'keep-reference',status:'completed',total:170,
+    items:[{id:'adobo', name:'Chicken Adobo', price:85, quantity:2,storeId:'kitchen'}],
+    fulfillments:[{storeId:'kitchen',storeName:'Home-style Kitchen',total:170,status:'completed'}],amountDue:170,
+  }] }
+  db.menu.find(item => item.id === 'menudo').price = 57
+  db.menu.find(item => item.id === 'menudo').description = 'Staff description'
+  db.menu.find(item => item.id === 'adobo').soldOut = true
+  const history = JSON.stringify(db.orders)
+  assert.equal(migrateCatalog(db),true)
+  assert.equal(db.schemaVersion,3)
+  assert.equal(db.menu.find(item=>item.id==='adobo').price,60)
+  assert.equal(db.menu.find(item=>item.id==='adobo').soldOut,true)
+  assert.equal(db.menu.find(item=>item.id==='menudo').price,57)
+  assert.equal(db.menu.find(item=>item.id==='menudo').description,'Staff description')
+  assert.equal(db.stores[0].name,'Custom store')
+  assert.equal(JSON.stringify(db.orders),history)
+  for (const item of db.menu) {
+    assert.match(item.image,/^\/food\/[a-z-]+\.webp$/)
+    assert.ok(existsSync(new URL('../public' + item.image, import.meta.url)))
+    assert.ok(Number.isInteger(item.imageTile) && item.imageTile >= 0 && item.imageTile <= 3)
+  }
+  db.menu[0].price=62
+  const snapshot=JSON.stringify(db)
+  assert.equal(migrateCatalog(db),false)
+  assert.equal(JSON.stringify(db),snapshot)
 })
