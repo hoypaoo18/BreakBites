@@ -29,7 +29,7 @@ Students can select **Student sign in** and enter an SR code in `YY-XXXXX` forma
 
 Teachers and guests can order without an SR code. Select **Teacher** or **Guest** at checkout and enter the pickup name. Counter staff uses a separate username and password. Pay-at-counter and the nine-store menu remain unchanged. See [SR login behavior and test results](docs/sr-code-login.md).
 
-Teachers also have optional **Scan Teacher ID** and **Upload ID Photo** controls at checkout. Camera capture/file preview works locally; recognition and verification are pending a sample ID. Photos are not saved or sent to the server. See [teacher ID scan behavior and checks](docs/teacher-id-scan.md).
+Teachers and guests can choose **Sign in with ID** and upload a front photo to start a customer session. The app checks that it can open the photo. Photos stay on the device. See [customer ID sign-in](docs/teacher-id-scan.md).
 
 ## Cash / GCash POS and receipts
 

@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from "react"
 import { GraduationCap, LoaderCircle, LogOut, X } from "lucide-react"
 import ModernApp from "./ModernApp"
-import { api, type StudentSession } from "./menu"
+import { api, type IdCustomer, type StudentSession } from "./menu"
+import CustomerIdUpload from "./CustomerIdUpload"
 import rules from "../shared/student-login.json"
 
 const valid = (value: string) => new RegExp(rules.pattern).test(value)
+const idSessionKey = "lian.customer.id-session"
+
+function savedIdSession(): IdCustomer | null {
+  try {
+    const role = sessionStorage.getItem(idSessionKey)
+    return role === "teacher" || role === "guest" ? role : null
+  } catch { return null }
+}
+
 function savedSession(): StudentSession | null {
   try {
     const value = JSON.parse(sessionStorage.getItem("lian.student.session") || "null")
@@ -14,8 +24,10 @@ function savedSession(): StudentSession | null {
 
 export default function StudentAccess() {
   const [session, setSession] = useState<StudentSession | null>(null)
+  const [idCustomer, setIdCustomer] = useState(savedIdSession)
   const [checking, setChecking] = useState(true)
   const [open, setOpen] = useState(false)
+  const [idRole, setIdRole] = useState<IdCustomer | null>(null)
   const [message, setMessage] = useState("")
   const [signingOut, setSigningOut] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -30,15 +42,32 @@ export default function StudentAccess() {
     return () => { active = false }
   }, [])
   useEffect(() => {
-    if (open) dialog.current?.showModal()
+    if (open || idRole) dialog.current?.showModal()
     else dialog.current?.close()
-  }, [open])
+  }, [open, idRole])
+  function closeSignIn() {
+    setOpen(false)
+    setIdRole(null)
+  }
+  function openIdSignIn(role: IdCustomer) {
+    setMessage("")
+    setIdRole(role)
+  }
+  function clearIdCustomer() {
+    try { sessionStorage.removeItem(idSessionKey) } catch {}
+    setIdCustomer(null)
+  }
   function expire() {
     try { sessionStorage.removeItem("lian.student.session") } catch {}
     setSession(null)
     setMessage("Your student session ended. Sign in again with your SR code.")
   }
   async function signOut() {
+    if (!session && idCustomer) {
+      clearIdCustomer()
+      setMessage("Signed out.")
+      return
+    }
     if (!session || signingOut) return
     setSigningOut(true)
     try {
@@ -50,19 +79,33 @@ export default function StudentAccess() {
     finally { setSigningOut(false) }
   }
   const controls = <div className="container student-access-bar">
-    <div><GraduationCap size={19} /><span>{checking ? "Checking student session…" : session ? `Signed in · SR ${session.student.srCode}` : "Students: SR-code sign in · Teachers & guests: no account needed"}</span></div>
-    {session ? <button className="secondary" onClick={() => void signOut()} disabled={signingOut}><LogOut size={15} />{signingOut ? "Signing out…" : "Sign out"}</button>
-      : <button className="secondary" disabled={checking} onClick={() => { setMessage(""); setOpen(true) }}>Student sign in</button>}
+    <div><GraduationCap size={19} /><span>{session ? `Signed in · SR ${session.student.srCode}`
+      : idCustomer ? `Signed in as ${idCustomer === "teacher" ? "Teacher" : "Guest"}` : "Order as a guest or sign in"}</span></div>
+    {session || idCustomer ? <button className="secondary" onClick={() => void signOut()} disabled={signingOut}><LogOut size={15} />{signingOut ? "Signing out…" : "Sign out"}</button>
+      : <div className="student-access-actions">
+        <button className="secondary" onClick={() => { setMessage(""); setOpen(true) }}>Student sign in</button>
+        <button className="secondary" onClick={() => openIdSignIn("teacher")}>Sign in with ID</button>
+      </div>}
     {message && <p className="student-session-message" role="status">{message}</p>}
   </div>
   return <>
     {checking ? <div className="student-session-loading" role="status"><LoaderCircle className="spin" size={22} />Loading BreakBite…</div>
-      : <ModernApp key={session?.student.srCode || "guest"} student={session} onStudentExpired={expire} studentControls={controls} />}
-    <dialog ref={dialog} className="food-dialog student-login-dialog" onCancel={() => setOpen(false)} onClick={event => { if (event.target === event.currentTarget) setOpen(false) }} aria-labelledby="student-login-title">
+      : <ModernApp key={session?.student.srCode || "guest"} student={session} idCustomer={idCustomer}
+        onIdSignIn={openIdSignIn} onStudentExpired={expire} studentControls={controls} />}
+    <dialog ref={dialog} className="food-dialog student-login-dialog" onCancel={closeSignIn} onClick={event => { if (event.target === event.currentTarget) closeSignIn() }} aria-labelledby="student-login-title">
       {open && <StudentLogin onCancel={() => setOpen(false)} onSuccess={value => {
         try { sessionStorage.setItem("lian.student.session", JSON.stringify(value)) } catch {}
         setSession(value); setMessage(""); setOpen(false)
       }} />}
+      {idRole && <>
+        <button className="dialog-close icon-button" aria-label="Close ID sign in" onClick={closeSignIn}><X size={20} /></button>
+        <h2 id="student-login-title">Sign in with an ID photo</h2>
+        <CustomerIdUpload initialRole={idRole} onSuccess={role => {
+          try { sessionStorage.setItem(idSessionKey, role) } catch {}
+          setIdCustomer(role)
+          closeSignIn()
+        }} />
+      </>}
     </dialog>
   </>
 }

@@ -34,11 +34,11 @@ import {
   type PickupWindow,
   type SeatingStatus,
   type StudentSession,
+  type IdCustomer,
 } from "./menu"
 import { secureReference } from "./order-reference"
 import Staff from "./Staff"
 import FoodPhoto from "./FoodPhoto"
-import TeacherIdScan from "./TeacherIdScan"
 import { printReceipt } from "./Receipt"
 import OrderStores from './OrderStores'
 import DemoQr from './DemoQr'
@@ -122,8 +122,10 @@ function initialDraft(key: string) {
         : secureReference(),
   }
 }
-export default function ModernApp({ student, onStudentExpired, studentControls }: {
+export default function ModernApp({ student, idCustomer, onIdSignIn, onStudentExpired, studentControls }: {
   student: StudentSession | null
+  idCustomer: IdCustomer | null
+  onIdSignIn: (role: IdCustomer) => void
   onStudentExpired: () => void
   studentControls: ReactNode
 }) {
@@ -173,6 +175,13 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
   const [storageError, setStorageError] = useState("")
   const requestId = useRef(draft.requestId)
   const retryKey = useRef(draft.retryKey)
+  const previousIdCustomer = useRef(idCustomer)
+  useEffect(() => {
+    if (previousIdCustomer.current === idCustomer) return
+    previousIdCustomer.current = idCustomer
+    requestId.current = secureReference()
+    retryKey.current = secureReference()
+  }, [idCustomer])
   const submitting = useRef(false)
   const detailRef = useRef<HTMLDialogElement>(null)
   const confirmRef = useRef<HTMLDialogElement>(null)
@@ -221,7 +230,7 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
         "Your browser could not save your cart or order history. Keep this page open.",
       )
     }
-  }, [cart, favorites, receipts, name, type, notes, customerType, paymentMethod, autoPrint, pickupStart, receiptsKey, draftKey])
+  }, [cart, favorites, receipts, name, type, notes, customerType, idCustomer, paymentMethod, autoPrint, pickupStart, receiptsKey, draftKey])
   useEffect(() => {
     setError("")
     if (page === "menu" && scrollToMenuRef.current) {
@@ -459,7 +468,7 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
         ...(student ? { headers: { Authorization: `Bearer ${student.token}` } } : {}),
         body: JSON.stringify({
           name,
-          customerType,
+          customerType: idCustomer ?? customerType,
           paymentMethod,
           pickupStart,
           type,
@@ -1001,13 +1010,16 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
                       className="panel checkout-form"
                     >
                       <h2>Order details</h2>
-                      {student ? <p className="checkout-identity">Student · SR {student.student.srCode}</p> : <label>
+                      {student ? <p className="checkout-identity">Student · SR {student.student.srCode}</p>
+                        : idCustomer ? <p className="checkout-identity">Ordering as {idCustomer === "teacher" ? "Teacher" : "Guest"}</p>
+                        : <label>
                         Ordering as
                         <select value={customerType} disabled={busy} onChange={event => { setCustomerType(event.target.value as "teacher" | "guest"); requestId.current = secureReference() }}>
                           <option value="guest">Guest</option><option value="teacher">Teacher</option>
                         </select>
                       </label>}
-                      {!student && customerType === "teacher" && <TeacherIdScan disabled={busy} />}
+                      {!student && !idCustomer && <button type="button" className="secondary checkout-id-button" disabled={busy}
+                        onClick={() => onIdSignIn(customerType)}>Sign in with ID</button>}
                       <label>
                         Your name
                         <input

@@ -12,6 +12,8 @@ export type StudentSession = {
   expiresAt: string
 }
 
+export type IdCustomer = "teacher" | "guest"
+
 export type FoodItem = {
   id: string
   name: string
