@@ -1,0 +1,45 @@
+name: BreakBites demo warm-up
+
+on:
+  schedule:
+    - cron: '46,51,56 6 13 12 *'
+      timezone: Asia/Manila
+    - cron: '1,6,11,16,21,26,31,36,41,46,51,56 7-15 13 12 *'
+      timezone: Asia/Manila
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check-menu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the public menu
+        shell: bash
+        run: |
+          for attempt in 1 2; do
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+              # POSIX cron has no year field. Only contact Render during the 2026 demo.
+              now=$(TZ=Asia/Manila date +%Y%m%d%H%M)
+              if (( now < 202612130646 || now >= 202612131600 )); then
+                echo "Outside the scheduled demo window."
+                exit 0
+              fi
+            fi
+
+            if curl --fail --silent --show-error --max-time 65 \
+              -H 'Accept: application/json' -H 'Cache-Control: no-cache' \
+              'https://breakbites.onrender.com/api/menu' |
+              jq --exit-status '(.items | length) > 0 and (.stores | length) > 0' >/dev/null; then
+              echo "BreakBites menu is online."
+              exit 0
+            fi
+
+            if (( attempt == 1 )); then
+              sleep 8
+            fi
+          done
+
+          echo "BreakBites menu did not respond after two attempts." >&2
+          exit 1
