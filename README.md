@@ -70,11 +70,13 @@ npm start
 
 ## Online demo and public rollout
 
-The app uses Node.js 24.14 or newer and SQLite. A hosted demo can run on one Node.js web service with a persistent disk. XAMPP is unnecessary for this stack.
+The app uses Node.js 24.14 or newer and SQLite. XAMPP is unnecessary for this stack. On Render Free, a separate Turso Free database can retain demo orders when the Render instance sleeps or restarts.
 
 - Build with `npm ci && npm run build` and start with `npm start`.
-- Set `DATA_DIR` to the persistent disk's mount path. Run one Node process against the database and verify backup and restore before relying on it.
 - Behind a managed HTTPS proxy, configure `API_HOST=0.0.0.0` and set `API_PORT` to the port the host routes to. Use a unique `STAFF_PASSWORD` stored as a host secret.
+- For Render Free, create a dedicated Turso demo database and store its URL and database-scoped read/write token as Render environment secrets named `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Redeploy with both variables set. On the first connection, BreakBites creates its storage and fills an empty database with the sample menu.
+- Run one API instance per database. With Turso enabled, an order, payment, or status change is confirmed only after the cloud write succeeds. The cloud database starts separately from the local SQLite file. Existing records on Render's temporary disk are not imported automatically.
+- Without Turso, use a writable persistent disk for `DATA_DIR` if the host provides one. Local development keeps using `data/breakbite.sqlite` by default.
 - Use sample orders and restricted access for the online demo. For public student use, verify student identity before granting access to order history. The current SR sign-in checks code format only. Keep simulated QR payments in the demo environment and use verified cash or manual GCash at a real counter.
 
 ## Data and limits

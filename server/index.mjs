@@ -1,5 +1,6 @@
 import http from "node:http"
 import {openDatabase} from "./database.mjs"
+import { openCloudDatabase } from './cloud-database.mjs'
 import {
   readFileSync,
   writeFileSync,
@@ -67,33 +68,48 @@ function fingerprint(input, version=1) {
   return digest(JSON.stringify(value))
 }
 const attempts = new Map()
-const database = openDatabase({dataDir})
-const storedState = database.load()
-if (!storedState && existsSync(file) && !existsSync(file+".before-sqlite.json"))
+const cloudStorage = Boolean(process.env.TURSO_DATABASE_URL || process.env.TURSO_AUTH_TOKEN)
+const database = cloudStorage
+  ? openCloudDatabase({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN })
+  : openDatabase({ dataDir })
+await database.initialize?.()
+const storedState = await database.load()
+const hasLegacyFile = !cloudStorage && existsSync(file)
+if (!storedState && hasLegacyFile && !existsSync(file+".before-sqlite.json"))
   copyFileSync(file,file+".before-sqlite.json")
-let db = storedState || (existsSync(file)
+let db = storedState || (hasLegacyFile
   ? JSON.parse(readFileSync(file, "utf8"))
   : {
       menu: starterMenu.map(item => ({ ...item })),
       orders: [],
     })
-function save() { database.save(db) }
-function commit(change) {
+let writeQueue = Promise.resolve()
+let reloadState = false
+
+async function commit(change) {
   const previous = structuredClone(db)
+  let updated
   try {
     change()
-    save()
-  } catch (err) {
+    updated = db
+  } finally {
+    // Reads continue to see the previous committed state during a cloud write.
     db = previous
+  }
+  try {
+    await database.save(updated)
+  } catch (err) {
+    reloadState = cloudStorage
     throw err
   }
+  db = updated
 }
-if (existsSync(file) && (db.schemaVersion || 1) < 2 && !existsSync(file + '.before-stores-v2.json'))
+if (hasLegacyFile && (db.schemaVersion || 1) < 2 && !existsSync(file + '.before-stores-v2.json'))
   copyFileSync(file, file + '.before-stores-v2.json')
-if (existsSync(file) && (db.schemaVersion || 1) < 3 && !existsSync(file + '.before-affordable-menu-v3.json'))
+if (hasLegacyFile && (db.schemaVersion || 1) < 3 && !existsSync(file + '.before-affordable-menu-v3.json'))
   copyFileSync(file, file + '.before-affordable-menu-v3.json')
-migrateCatalog(db)
-save()
+const catalogChanged = migrateCatalog(db)
+if (!storedState || catalogChanged) await database.save(db)
 const staffAuth = createStaffAuth({ password })
 const staffView = (order, user) => {
   const scoped = staffOrder(order, user, { aggregateStatus, amountDue })
@@ -155,6 +171,23 @@ const transitions = {
   cancelled: [],
 }
 const server = http.createServer(async (req, res) => {
+  let unlock
+  async function lockForWrite() {
+    const previousWrite = writeQueue
+    writeQueue = new Promise(resolve => { unlock = resolve })
+    await previousWrite
+    if (reloadState) {
+      const saved = await database.load()
+      if (!saved) error('Order storage is temporarily unavailable. Try again shortly.', 503)
+      db = saved
+      reloadState = false
+    }
+  }
+  async function writeBody() {
+    const input = await body(req)
+    await lockForWrite()
+    return input
+  }
   try {
     const path = new URL(req.url, "http://localhost").pathname
     if (req.method === "GET" && path === "/api/menu")
@@ -167,13 +200,13 @@ const server = http.createServer(async (req, res) => {
       })
     if(req.method==='POST'&&/^\/api\/orders\/[^/]+\/demo-qr$/.test(path)) {
       throttle(demoRequests,req.socket.remoteAddress,90,res,'demo QR requests')
+      const input=await writeBody()
       const order=db.orders.find(order=>order.id===path.split('/').at(-2))
       const staffSession=staffAuth.get(bearer(req))
       if(!order||(!ownsOrder(req,order)&&!staffSession))error('Order not found.',404)
-      const input=await body(req)
       if (staffSession) requireStoreAccess(staffSession, input.storeId || staffSession.storeId)
       const issued=issueDemoQr(order,input.storeId)
-      if(!issued.existing)commit(()=>{
+      if(!issued.existing) await commit(()=>{
         order.demoQrSessions=(order.demoQrSessions||[]).filter(qr=>qr.expiresAt>Date.now()||order.fulfillments.some(part=>part.payment?.demoQrId===qr.id))
         const confirmed=order.demoQrSessions.filter(qr=>order.fulfillments.some(part=>part.payment?.demoQrId===qr.id))
         const pending=order.demoQrSessions.filter(qr=>!confirmed.includes(qr)).slice(-10)
@@ -185,12 +218,13 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='POST'&&/^\/api\/demo-qr\/[a-f0-9]{24}\/(preview|confirm)$/.test(path)) {
       throttle(demoRequests,req.socket.remoteAddress,90,res,'demo QR requests')
       const input=await body(req)
-      const found=findDemoQr(db.orders,path.split('/').at(-2),input)
       const confirm=path.endsWith('/confirm')
+      if (confirm) await lockForWrite()
+      const found=findDemoQr(db.orders,path.split('/').at(-2),input)
       if(confirm) {
         if(input.acknowledgeDemo!==true)error('Acknowledge that this is a simulation with no real money.')
         const changes=prepareDemoConfirmation(found,db.orders)
-        if(changes.length)commit(()=>{
+        if(changes.length) await commit(()=>{
           for(const change of changes)change.part.payment=change.payment
           found.order.updatedAt=new Date().toISOString()
         })
@@ -241,7 +275,7 @@ const server = http.createServer(async (req, res) => {
       // Trust the socket address, never client-supplied forwarding headers.
       const client = req.socket.remoteAddress
       throttle(orderAttempts, client, 60, res)
-      const input = await body(req)
+      const input = await writeBody()
       const student = req.headers.authorization ? requireStudent(req) : null
       const customerType = student ? 'student' : input.customerType === 'teacher' ? 'teacher' : 'guest'
       if (input.paymentMethod !== undefined && !['cash','gcash'].includes(input.paymentMethod))
@@ -350,7 +384,7 @@ const server = http.createServer(async (req, res) => {
           409,
         )
       throttle(newOrders, client, 10, res)
-      commit(() => {
+      await commit(() => {
         db.pickupSequence = pickupSequence
         db.orders.unshift(order)
       })
@@ -368,6 +402,7 @@ const server = http.createServer(async (req, res) => {
       req.method === "POST" &&
       /^\/api\/orders\/[^/]+\/cancel$/.test(path)
     ) {
+      await lockForWrite()
       const id = path.split("/").at(-2)
       const order = db.orders.find((order) => order.id === id)
       if (!ownsOrder(req, order))
@@ -377,7 +412,7 @@ const server = http.createServer(async (req, res) => {
         error('Paid items require staff assistance before cancellation.',409)
       if (!parts.some((part) => ["queued", "preparing"].includes(part.status)))
         error("This order can no longer be cancelled.")
-      commit(() => {
+      await commit(() => {
         for (const part of parts) {
           if (["queued", "preparing"].includes(part.status)) {
             part.status = "cancelled"
@@ -393,17 +428,17 @@ const server = http.createServer(async (req, res) => {
       const user = staff(req)
       if (req.method === 'GET' && path === '/api/staff/session') return send(res, 200, { user })
       if (req.method === 'PATCH' && path === '/api/staff/seating') {
-        const input = await body(req)
+        const input = await writeBody()
         if (!seatingStatuses.includes(input.seatingStatus)) error('Choose a seating status.')
-        commit(() => { db.seatingStatus = input.seatingStatus })
+        await commit(() => { db.seatingStatus = input.seatingStatus })
         return send(res, 200, { seatingStatus: db.seatingStatus })
       }
       if (req.method === 'POST' && /^\/api\/staff\/orders\/[^/]+\/counter-payment$/.test(path)) {
-        const input = await body(req)
+        const input = await writeBody()
         const order = db.orders.find(order => order.id === path.split('/').at(-2))
         if (!order) error('Order not found.',404)
         const prepared = prepareCounterPayment(order,input,db.orders,user.username)
-        if (!prepared.duplicate) commit(() => {
+        if (!prepared.duplicate) await commit(() => {
           for (const change of prepared.changes) change.part.payment = change.payment
           ;(order.counterPayments ||= []).push(prepared.collection)
           order.updatedAt = new Date().toISOString()
@@ -411,21 +446,22 @@ const server = http.createServer(async (req, res) => {
         return send(res,prepared.duplicate?200:201,{order:staffView(order,user),collection:paymentView(prepared.collection,true)})
       }
       if (req.method === 'POST' && /^\/api\/staff\/orders\/[^/]+\/collect$/.test(path)) {
+        await lockForWrite()
         const order = db.orders.find(order => order.id === path.split('/').at(-2))
         if (!order) error('Order not found.',404)
         const parts=order.fulfillments.filter(part=>part.status!=='cancelled')
         if (!parts.some(part=>part.status==='ready') || parts.some(part=>!['ready','completed'].includes(part.status) || (order.paymentRequired&&!part.payment))) error('All active stall items must be ready and paid before central pickup.',409)
-        commit(()=>{for(const part of parts)part.status='completed';order.status=aggregateStatus(order.fulfillments);order.updatedAt=new Date().toISOString()})
+        await commit(()=>{for(const part of parts)part.status='completed';order.status=aggregateStatus(order.fulfillments);order.updatedAt=new Date().toISOString()})
         return send(res,200,{order:staffView(order,user)})
       }
       if (req.method === 'POST' && /^\/api\/staff\/orders\/[^/]+\/payment$/.test(path)) {
-        const input = await body(req)
+        const input = await writeBody()
         const order = db.orders.find(order => order.id === path.split('/').at(-2))
         if (!order) error('Order not found.',404)
         requireStoreAccess(user, input.storeId)
         const prepared = preparePayment(order,input,db.orders)
         if (!prepared.duplicate) prepared.payment.recordedBy = user.username
-        if (!prepared.duplicate) commit(() => { prepared.part.payment = prepared.payment })
+        if (!prepared.duplicate) await commit(() => { prepared.part.payment = prepared.payment })
         return send(res,prepared.duplicate ? 200 : 201,{order:staffView(order,user)})
       }
       if (req.method === "GET" && path === "/api/staff/orders")
@@ -434,7 +470,7 @@ const server = http.createServer(async (req, res) => {
         req.method === "PATCH" &&
         /^\/api\/staff\/orders\/[^/]+$/.test(path)
       ) {
-        const input = await body(req),
+        const input = await writeBody(),
           order = db.orders.find((order) => order.id === path.split("/").at(-1))
         if (!order) error("Order not found.", 404)
         const fulfillment = order.fulfillments.find(part => part.storeId === input.storeId)
@@ -447,7 +483,7 @@ const server = http.createServer(async (req, res) => {
           error('Record payment for this store before marking it collected.',409)
         if (input.status === 'cancelled' && fulfillment.payment)
           error('This store has a recorded payment. Refund assistance is required before cancellation.',409)
-        commit(() => {
+        await commit(() => {
           fulfillment.status = input.status
           order.status = aggregateStatus(order.fulfillments)
           order.amountDue = amountDue(order.fulfillments)
@@ -456,7 +492,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { order: staffView(order,user) })
       }
       if (req.method === "PATCH" && /^\/api\/staff\/menu\/[^/]+$/.test(path)) {
-        const input = await body(req),
+        const input = await writeBody(),
           item = db.menu.find((item) => item.id === path.split("/").at(-1))
         if (!item) error("Item not found.", 404)
         requireStoreAccess(user, item.storeId)
@@ -468,7 +504,7 @@ const server = http.createServer(async (req, res) => {
           Math.abs(input.price * 100 - Math.round(input.price * 100)) > 0.000001
         )
           error("Enter a valid peso price and availability.")
-        commit(() => {
+        await commit(() => {
           item.soldOut = input.soldOut
           item.price = input.price
         })
@@ -505,6 +541,8 @@ const server = http.createServer(async (req, res) => {
         ? err.message
         : "Could not save your changes. Please try again.",
     })
+  } finally {
+    unlock?.()
   }
 })
 server.listen(
@@ -512,7 +550,7 @@ server.listen(
   process.env.API_HOST || "127.0.0.1",
   () => {
     console.log(`Cafeteria server ready on port ${server.address().port}.`)
-    console.log(`Database: SQLite (${database.filename})`)
+    console.log(cloudStorage ? "Database: Turso cloud SQLite" : `Database: SQLite (${database.filename})`)
     console.log(
       process.env.STAFF_PASSWORD
         ? "Staff password configured from environment."
