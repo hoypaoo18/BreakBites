@@ -8,7 +8,8 @@
     "description": "One student-size chicken adobo serving with steamed rice. Soy-vinegar sauce.",
     "soldOut": false,
     "image": "/food/kitchen.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 520
   },
   {
     "id": "menudo",
@@ -19,7 +20,8 @@
     "description": "A regular serving of pork, potatoes and carrots in tomato sauce with rice.",
     "soldOut": false,
     "image": "/food/kitchen.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 550
   },
   {
     "id": "pinakbet",
@@ -30,7 +32,8 @@
     "description": "Mixed squash, eggplant, okra and string beans with rice. Cooked with shrimp paste.",
     "soldOut": false,
     "image": "/food/kitchen.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 330
   },
   {
     "id": "rice",
@@ -41,7 +44,8 @@
     "description": "One scoop of steamed white rice. Add to any meal or soup.",
     "soldOut": false,
     "image": "/food/kitchen.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 130
   },
   {
     "id": "tapsilog",
@@ -52,7 +56,8 @@
     "description": "A small serving of beef tapa with garlic rice and one fried egg.",
     "soldOut": false,
     "image": "/food/silog.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 650
   },
   {
     "id": "longsilog",
@@ -63,7 +68,8 @@
     "description": "Two small longganisa sausages with garlic rice and one fried egg.",
     "soldOut": false,
     "image": "/food/silog.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 620
   },
   {
     "id": "tocilog",
@@ -74,7 +80,8 @@
     "description": "A small serving of sweet pork tocino with garlic rice and one fried egg.",
     "soldOut": false,
     "image": "/food/silog.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 640
   },
   {
     "id": "hotsilog",
@@ -85,7 +92,8 @@
     "description": "Two small hotdogs with garlic rice and one fried egg.",
     "soldOut": false,
     "image": "/food/silog.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 560
   },
   {
     "id": "lomi",
@@ -96,7 +104,8 @@
     "description": "One regular bowl of thick egg noodles with egg and vegetables.",
     "soldOut": false,
     "image": "/food/noodles.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 430
   },
   {
     "id": "bihon",
@@ -107,7 +116,8 @@
     "description": "One regular plate of rice noodles with vegetables and chicken.",
     "soldOut": false,
     "image": "/food/noodles.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 380
   },
   {
     "id": "canton",
@@ -118,7 +128,8 @@
     "description": "One regular plate of stir-fried egg noodles with vegetables and chicken.",
     "soldOut": false,
     "image": "/food/noodles.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 440
   },
   {
     "id": "mami",
@@ -129,7 +140,8 @@
     "description": "One regular bowl of chicken noodle soup with cabbage.",
     "soldOut": false,
     "image": "/food/noodles.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 300
   },
   {
     "id": "tinola",
@@ -140,7 +152,8 @@
     "description": "One bowl of chicken soup with green papaya, ginger and leafy greens. Rice is separate.",
     "soldOut": false,
     "image": "/food/soups.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 220
   },
   {
     "id": "sinigang",
@@ -151,7 +164,8 @@
     "description": "One bowl of pork and vegetables in tamarind broth. Rice is separate.",
     "soldOut": false,
     "image": "/food/soups.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 350
   },
   {
     "id": "arroz-caldo",
@@ -162,7 +176,8 @@
     "description": "One regular bowl of chicken rice porridge with ginger and spring onion.",
     "soldOut": false,
     "image": "/food/soups.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 280
   },
   {
     "id": "monggo",
@@ -173,7 +188,8 @@
     "description": "One bowl of mung bean stew with leafy greens. Rice is separate; ask staff about ingredients.",
     "soldOut": false,
     "image": "/food/soups.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 240
   },
   {
     "id": "puto",
@@ -184,7 +200,8 @@
     "description": "Three small steamed rice cakes. A simple snack between classes.",
     "soldOut": false,
     "image": "/food/merienda.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 180
   },
   {
     "id": "bibingka",
@@ -195,7 +212,8 @@
     "description": "One small rice cake with coconut, served on a banana leaf.",
     "soldOut": true,
     "image": "/food/merienda.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 260
   },
   {
     "id": "suman",
@@ -206,7 +224,8 @@
     "description": "Two small sticky rice rolls wrapped in banana leaves.",
     "soldOut": false,
     "image": "/food/merienda.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 280
   },
   {
     "id": "kutsinta",
@@ -217,7 +236,8 @@
     "description": "Three small rice cakes with grated coconut.",
     "soldOut": false,
     "image": "/food/merienda.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 150
   },
   {
     "id": "buko",
@@ -228,7 +248,8 @@
     "description": "One 250 ml cup of young coconut juice with coconut strips.",
     "soldOut": false,
     "image": "/food/drinks.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 110
   },
   {
     "id": "water",
@@ -239,7 +260,8 @@
     "description": "One 500 ml bottle of drinking water.",
     "soldOut": false,
     "image": "/food/drinks.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 0
   },
   {
     "id": "iced-tea",
@@ -250,7 +272,8 @@
     "description": "One 250 ml cup of iced tea.",
     "soldOut": false,
     "image": "/food/drinks.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 90
   },
   {
     "id": "calamansi",
@@ -261,7 +284,8 @@
     "description": "One 250 ml cup of calamansi juice with ice.",
     "soldOut": false,
     "image": "/food/drinks.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 80
   },
   {
     "id": "inasal",
@@ -272,7 +296,8 @@
     "description": "One small grilled chicken portion with steamed rice.",
     "soldOut": false,
     "image": "/food/grill.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 530
   },
   {
     "id": "pork-bbq",
@@ -283,7 +308,8 @@
     "description": "Two small pork barbecue skewers with steamed rice.",
     "soldOut": false,
     "image": "/food/grill.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 570
   },
   {
     "id": "liempo",
@@ -294,7 +320,8 @@
     "description": "One regular serving of grilled pork belly with rice and dipping sauce.",
     "soldOut": false,
     "image": "/food/grill.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 750
   },
   {
     "id": "chicken-bbq",
@@ -305,7 +332,8 @@
     "description": "One small chicken barbecue portion with steamed rice.",
     "soldOut": false,
     "image": "/food/grill.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 550
   },
   {
     "id": "egg-sandwich",
@@ -316,7 +344,8 @@
     "description": "Egg filling between two slices of bread.",
     "soldOut": false,
     "image": "/food/sandwiches.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 320
   },
   {
     "id": "tuna-sandwich",
@@ -327,7 +356,8 @@
     "description": "Tuna filling between two slices of bread.",
     "soldOut": false,
     "image": "/food/sandwiches.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 330
   },
   {
     "id": "ham-cheese",
@@ -338,7 +368,8 @@
     "description": "Ham and cheese between two slices of bread.",
     "soldOut": false,
     "image": "/food/sandwiches.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 350
   },
   {
     "id": "burger",
@@ -349,7 +380,8 @@
     "description": "One small burger with a patty, lettuce and sauce.",
     "soldOut": false,
     "image": "/food/sandwiches.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 380
   },
   {
     "id": "pandesal",
@@ -360,7 +392,8 @@
     "description": "Three small soft bread rolls.",
     "soldOut": false,
     "image": "/food/bakery.webp",
-    "imageTile": 0
+    "imageTile": 0,
+    "caloriesKcal": 240
   },
   {
     "id": "ensaymada",
@@ -371,7 +404,8 @@
     "description": "One small sweet bun with butter, sugar and cheese.",
     "soldOut": false,
     "image": "/food/bakery.webp",
-    "imageTile": 1
+    "imageTile": 1,
+    "caloriesKcal": 300
   },
   {
     "id": "banana-bread",
@@ -382,7 +416,8 @@
     "description": "One regular slice of banana bread.",
     "soldOut": false,
     "image": "/food/bakery.webp",
-    "imageTile": 2
+    "imageTile": 2,
+    "caloriesKcal": 220
   },
   {
     "id": "mamon",
@@ -393,6 +428,7 @@
     "description": "One small soft sponge cake.",
     "soldOut": false,
     "image": "/food/bakery.webp",
-    "imageTile": 3
+    "imageTile": 3,
+    "caloriesKcal": 180
   }
 ]

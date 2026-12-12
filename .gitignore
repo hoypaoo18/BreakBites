@@ -5,3 +5,5 @@ data/
 *.local
 .playwright-cli/
 output/playwright/
+output/pdf/
+tmp/pdfs/

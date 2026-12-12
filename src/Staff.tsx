@@ -4,23 +4,35 @@ import {
   api,
   ApiError,
   money,
-  statusLabel,
   orderStores,
+  pickupWindowLabel,
+  seatingLabels,
+  type CounterPaymentInput,
+  type PaymentInput,
   type FoodStore,
   type FoodItem,
   type Order,
   type Status,
+  type SeatingStatus,
 } from "./menu"
 import OrderStores from './OrderStores'
+import DemoQr from './DemoQr'
+import CounterWorkspace from './CounterWorkspace'
+import { type StaffUser } from './menu'
+import {paymentUpdateKey} from './payment-updates'
 
 export default function Staff({
   menu,
   stores,
   onMenuChange,
+  seatingStatus,
+  onSeatingChange,
 }: {
   menu: FoodItem[]
   stores: FoodStore[]
   onMenuChange: () => Promise<void>
+  seatingStatus: SeatingStatus | null
+  onSeatingChange: (status: SeatingStatus) => void
 }) {
   const [token, setToken] = useState(() => {
     try {
@@ -29,18 +41,23 @@ export default function Staff({
       return ""
     }
   })
+  const [user, setUser] = useState<StaffUser | null>(null)
+  const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [orders, setOrders] = useState<Order[]>([])
   const [tab, setTab] = useState("orders")
   const [filter, setFilter] = useState("active")
-  const [storeFilter, setStoreFilter] = useState('all')
+  const [chosenStore, setStoreFilter] = useState('all')
+  const storeFilter = tab === 'cashier' ? 'all' : chosenStore
   const [error, setError] = useState("")
   const [busy, setBusy] = useState("")
   const [updated, setUpdated] = useState("")
+  const [savingSeating, setSavingSeating] = useState(false)
   const auth = { Authorization: `Bearer ${token}` }
   function handleError(err: unknown) {
     if (err instanceof ApiError && err.status === 401) {
       setToken("")
+      setUser(null)
       setOrders([])
       setUpdated("")
       try { sessionStorage.removeItem("lian.staff") } catch {}
@@ -49,37 +66,63 @@ export default function Staff({
   }
   async function refresh() {
     try {
-      const result = await api<{ orders: Order[] }>("/staff/orders", {
+      const result = await api<{ orders: Order[], user: StaffUser }>("/staff/orders", {
         headers: auth,
       })
       setOrders(result.orders)
+      setUser(result.user)
       setUpdated(new Date().toLocaleTimeString("en-PH"))
       setError("")
     } catch (err) {
       handleError(err)
     }
   }
+  async function updateSeating(status: SeatingStatus) {
+    setSavingSeating(true)
+    setError("")
+    try {
+      const result = await api<{ seatingStatus: SeatingStatus }>("/staff/seating", {
+        method: "PATCH",
+        headers: auth,
+        body: JSON.stringify({ seatingStatus: status }),
+      })
+      onSeatingChange(result.seatingStatus)
+    } catch (err) {
+      handleError(err)
+    } finally {
+      setSavingSeating(false)
+    }
+  }
   useEffect(() => {
     if (!token) return
-    let active = true
+    let active = true, inFlight = false
     async function poll() {
+      if (!active || inFlight) return
+      inFlight = true
       try {
-        const result = await api<{ orders: Order[] }>("/staff/orders", {
+        const result = await api<{ orders: Order[], user: StaffUser }>("/staff/orders", {
           headers: { Authorization: `Bearer ${token}` },
         })
         if (active) {
           setOrders(result.orders)
+          setUser(result.user)
           setUpdated(new Date().toLocaleTimeString("en-PH"))
         }
       } catch (err) {
         if (active) handleError(err)
-      }
+      } finally { inFlight = false }
     }
+    const onPayment = (event: StorageEvent) => { if (event.key === paymentUpdateKey) void poll() }
+    const onFocus = () => { void poll() }
+    window.addEventListener("storage",onPayment)
+    window.addEventListener("focus",onFocus)
     void poll()
-    const timer = setInterval(() => void poll(), 5000)
+    const timer = setInterval(() => void poll(), 1000)
     return () => {
       active = false
       clearInterval(timer)
+      window.removeEventListener("storage",onPayment)
+      window.removeEventListener("focus",onFocus)
     }
   }, [token])
   async function login(event: React.FormEvent) {
@@ -87,10 +130,13 @@ export default function Staff({
     setBusy("login")
     setError("")
     try {
-      const result = await api<{ token: string }>("/staff/login", {
+      const result = await api<{ token: string, user: StaffUser }>("/staff/login", {
         method: "POST",
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ username: username.trim(), password }),
       })
+      setUser(result.user)
+      setStoreFilter('all')
+      setTab("orders")
       setToken(result.token)
       setPassword("")
       try {
@@ -119,6 +165,31 @@ export default function Staff({
       setBusy("")
     }
   }
+  async function recordPayment(order: Order, input: PaymentInput): Promise<Order | undefined> {
+    if (busy) return
+    setBusy(`${order.id}:${input.storeId}:payment`)
+    setError("")
+    try {
+      const result = await api<{order:Order}>(`/staff/orders/${order.id}/payment`, {method:"POST",headers:auth,body:JSON.stringify(input)})
+      setOrders(current => current.map(item => item.id === result.order.id ? result.order : item))
+      return result.order
+    } catch(err) { handleError(err) }
+    finally { setBusy("") }
+  }
+  async function recordCounterPayment(order: Order, input: CounterPaymentInput) {
+    if (busy) return
+    setBusy(order.id);setError('')
+    try {
+      const result=await api<{order:Order}>(`/staff/orders/${order.id}/counter-payment`,{method:'POST',headers:auth,body:JSON.stringify(input)})
+      setOrders(current=>current.map(item=>item.id===order.id?result.order:item))
+      return result.order
+    }catch(err){handleError(err)}finally{setBusy('')}
+  }
+  async function collectOrder(order: Order) {
+    if (busy) return
+    setBusy(order.id);setError('')
+    try{await api(`/staff/orders/${order.id}/collect`,{method:'POST',headers:auth,body:JSON.stringify({})});await refresh()}catch(err){handleError(err)}finally{setBusy('')}
+  }
   async function updateItem(item: FoodItem, price: number, soldOut: boolean) {
     if (busy) return
     setBusy(item.id)
@@ -143,13 +214,14 @@ export default function Staff({
       <div className="staff-login panel">
         <ChefHat size={36} />
         <h1>Staff sign in</h1>
-        <p>Manage the menu and incoming orders.</p>
+        <p>Staff can manage all stalls, collect payment and release orders.</p>
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
         <form onSubmit={login}>
+          <label>Username<input type="text" autoComplete="username" required maxLength={80} value={username} onChange={event => setUsername(event.target.value)} placeholder="staff"/></label>
           <label>
             Staff password
             <input
@@ -166,17 +238,19 @@ export default function Staff({
         </form>
       </div>
     )
-  const visible = orders.filter(order => orderStores(order).some(part =>
-    (storeFilter === 'all' || part.storeId === storeFilter) &&
-    (filter === 'all' || (filter === 'active' ? !['completed','cancelled'].includes(part.status) : part.status === filter))
-  ))
+  if (!user) return <div className="panel staff-login"><p role="status">Checking staff access…</p>{error && <p className="error" role="alert">{error}</p>}</div>
   const legacyStore = orders.some(order => orderStores(order).some(part => part.storeId === 'legacy-counter'))
+  const stallList = [...stores, ...(legacyStore ? [{id:'legacy-counter',name:'Earlier counter orders'}] : [])]
+  const matchesStatus = (status: Status) => filter === 'all' || (filter === 'active' ? !['completed','cancelled'].includes(status) : status === filter)
+  const count = (id: string, status?: Status) => orders.reduce((sum,order) => sum + orderStores(order).filter(part => (id === 'all' || part.storeId === id) && (status ? part.status === status : !['completed','cancelled'].includes(part.status))).length,0)
+  const groups = stallList.filter(stall => storeFilter === 'all' || stall.id === storeFilter).map(stall => ({...stall, orders:orders.filter(order => orderStores(order).some(part => part.storeId === stall.id && matchesStatus(part.status)))}))
+  const selectedName = storeFilter === 'all' ? 'All stalls' : stallList.find(stall => stall.id === storeFilter)?.name || 'Selected stall'
   return (
-    <>
+    <section className="staff-workspace">
       <div className="section-heading">
         <div>
           <h1>Staff counter</h1>
-          <p>Central staff counter · Manage each stall’s orders and menu.</p>
+          <p>All stalls · Manage orders, preparation and central pickup.</p>
         </div>
         <button
           className="secondary"
@@ -185,6 +259,8 @@ export default function Staff({
               await api("/staff/logout", { method: "POST", headers: auth })
             } catch {}
             setToken("")
+            setUser(null)
+            setOrders([])
             try {
               sessionStorage.removeItem("lian.staff")
             } catch {}
@@ -199,7 +275,24 @@ export default function Staff({
           {error}
         </p>
       )}
-      <label className="staff-store-selector">Food stall <select value={storeFilter} onChange={event => setStoreFilter(event.target.value)}><option value="all">All 9 stores</option>{stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}{legacyStore && <option value="legacy-counter">Earlier counter orders</option>}</select></label>
+      <div className="seating-status staff-seating">
+        <label htmlFor="staff-seating"><strong>Dining room status</strong>
+          <small>Customers see this before choosing dine-in or takeout.</small>
+        </label>
+        <select id="staff-seating" value={seatingStatus ?? ""} disabled={savingSeating}
+          onChange={event => void updateSeating(event.target.value as SeatingStatus)}>
+          <option value="" disabled>Awaiting staff update</option>
+          {Object.entries(seatingLabels).map(([status, label]) =>
+            <option key={status} value={status}>{label}</option>
+          )}
+        </select>
+      </div>
+      {tab !== "cashier" && <nav className="staff-stall-picker" aria-label="Choose staff stall">
+        {<button className={storeFilter === 'all' ? 'selected' : ''} aria-pressed={storeFilter === 'all'} onClick={() => setStoreFilter('all')}><strong>All stalls</strong><span>{count('all')} active store orders</span></button>}
+        {stallList.map(stall => <button key={stall.id} className={storeFilter === stall.id ? 'selected' : ''} aria-pressed={storeFilter === stall.id} onClick={() => setStoreFilter(stall.id)}><strong>{stall.name}</strong><span>{count(stall.id)} active · {count(stall.id,'ready')} ready</span></button>)}
+      </nav>}
+      <div className="staff-scope"><div><span className="eyebrow">Current workspace</span><h2>{tab === "cashier" ? "Pay once. Collect at the counter." : selectedName}</h2></div><span className="staff-live">Payments sync automatically · Every second</span></div>
+      <div className="staff-queue-stats" aria-label="Stall queue counts">{([['queued','Needs confirmation'],['preparing','Preparing'],['ready','Ready for pickup']] as const).map(([status,label]) => <button key={status} aria-pressed={filter === status} className={filter === status ? 'selected' : ''} onClick={() => {if(tab==='cashier')setStoreFilter('all');setFilter(status);setTab('orders')}}><strong>{count(storeFilter,status)}</strong><span>{label}</span></button>)}</div>
       <div className="categories">
         <button
           className={tab === "orders" ? "selected" : ""}
@@ -213,8 +306,9 @@ export default function Staff({
         >
           Menu & prices
         </button>
+        <button className={tab === "cashier" ? "selected" : ""} onClick={()=>setTab("cashier")}>Cashier & pickup</button>
       </div>
-      {tab === "orders" ? (
+      {tab === 'cashier' ? <CounterWorkspace orders={orders} busy={!!busy} token={token} onPayment={recordCounterPayment} onCollect={collectOrder}/> : tab === "orders" ? (
         <>
           <div className="staff-toolbar">
             <label>
@@ -225,7 +319,7 @@ export default function Staff({
               >
                 <option value="active">Active orders</option>
                 <option value="all">All orders</option>
-                <option value="completed">Completed</option>
+                <option value="queued">Needs confirmation</option><option value="preparing">Preparing</option><option value="ready">Ready for pickup</option><option value="completed">Completed</option>
                 <option value="cancelled">Cancelled</option>
               </select>
             </label>
@@ -237,41 +331,20 @@ export default function Staff({
               {updated ? `Updated ${updated}` : "Loading orders…"}
             </span>
           </div>
-          {!visible.length ? (
-            <div className="empty panel">
-              <ReceiptIcon />
-              <h2>No orders in this view</h2>
-              <p>Incoming orders will appear here automatically.</p>
-            </div>
-          ) : (
-            <div className="orders-list">
-              {visible.map((order) => (
-                <article className="panel order-card" key={order.id}>
-                  <div className="order-heading">
-                    <div>
-                      <span className="eyebrow">{order.id}</span>
-                      <h2>
-                        {order.name} ·{" "}
-                        {order.type === "takeout" ? "Takeout" : "Dine in"}
-                      </h2>
-                      <p>{new Date(order.createdAt).toLocaleString("en-PH")}</p>
-                    </div>
-                    <span className={`status status-${order.status}`}>
-                      {statusLabel[order.status]}
-                    </span>
-                  </div>
-                  <OrderStores order={order} storeFilter={storeFilter} busy={!!busy} onStatus={(storeId,status) => void changeStatus(order,storeId,status)}/>
-                  {order.notes && (
-                    <p className="staff-notes">Customer note: {order.notes}</p>
-                  )}
-                  <div className="summary-total">
-                    <span>{storeFilter === 'all' ? 'Active order total across stores' : 'Active amount at selected store'}</span>
-                    <strong>{money(storeFilter === 'all' ? (order.amountDue ?? order.total) : orderStores(order).filter(part => part.storeId === storeFilter && part.status !== 'cancelled').reduce((sum,part) => sum + part.total,0))}</strong>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
+          {!groups.some(group => group.orders.length) ? <div className="empty panel"><ReceiptIcon/><h2>No orders in {selectedName.toLowerCase()}</h2><p>No orders match this status. New orders appear automatically.</p></div> :
+            <div className="staff-stall-groups">{groups.filter(group => group.orders.length).map(group => <section className="staff-stall-group" key={group.id} aria-label={`${group.name} orders`}>
+              <header className="staff-group-heading"><div><span className="eyebrow">Food stall</span><h2>{group.name}</h2></div><span>{group.orders.length} store order{group.orders.length === 1 ? '' : 's'}</span></header>
+              <div className="staff-ticket-grid">{group.orders.map(order => <article className="staff-ticket" key={`${group.id}:${order.id}`}>
+                <div className="staff-ticket-heading"><div><span className="eyebrow">{order.id}</span><h3>{order.name}</h3></div><span className="staff-order-type">{order.type === 'takeout' ? 'Takeout' : 'Dine in'}</span></div>
+                {order.pickupNumber && <p className="pickup-number">Pickup {order.pickupNumber}</p>}
+                {order.pickupSlot && <p className="pickup-hint">{pickupWindowLabel(order.pickupSlot)}</p>}
+                <p className="staff-ticket-meta">{new Date(order.createdAt).toLocaleString('en-PH',{timeZone:'Asia/Manila'})} · {order.studentSrCode ? `Student · SR ${order.studentSrCode}` : order.customerType === 'teacher' ? 'Teacher' : 'Guest'}</p>
+                {order.notes && <p className="staff-notes">Customer note: {order.notes}</p>}
+                <OrderStores order={order} storeFilter={group.id} compact busy={!!busy} onStatus={(storeId,status) => void changeStatus(order,storeId,status)} onPayment={recordPayment}/>
+                {orderStores(order).some(part => part.storeId === group.id && !part.payment && !['cancelled','completed'].includes(part.status)) && <details className="staff-demo-tools"><summary>Demo payment QR</summary><DemoQr order={order} authorization={token} storeId={group.id} staffDisplay/></details>}
+              </article>)}</div>
+            </section>)}</div>}
+
         </>
       ) : (
         <section className="panel staff-menu">
@@ -291,7 +364,7 @@ export default function Staff({
           ))}
         </section>
       )}
-    </>
+    </section>
   )
 }
 function ReceiptIcon() {

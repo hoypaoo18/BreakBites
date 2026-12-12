@@ -53,3 +53,18 @@ test('affordable menu migration changes starter prices but preserves staff edits
   assert.equal(migrateCatalog(db),false)
   assert.equal(JSON.stringify(db),snapshot)
 })
+
+
+test('nutrition backfill preserves staff changes, zero calories, custom items and order history',()=>{
+  const db={schemaVersion:3,menu:[{id:'adobo',price:99,soldOut:true,description:'Staff portion'},{id:'water',caloriesKcal:0},{id:'custom'}],orders:[{items:[{id:'adobo',price:85}]}]}
+  const history=JSON.stringify(db.orders)
+  assert.equal(migrateCatalog(db),true)
+  assert.equal(db.menu[0].caloriesKcal,starterMenu.find(i=>i.id==='adobo').caloriesKcal)
+  assert.equal(db.menu[0].price,99)
+  assert.equal(db.menu[0].description,'Staff portion')
+  assert.equal(db.menu[0].soldOut,true)
+  assert.equal(db.menu[1].caloriesKcal,0)
+  assert.equal(db.menu[2].caloriesKcal,undefined)
+  assert.equal(JSON.stringify(db.orders),history)
+  assert.equal(migrateCatalog(db),false)
+})

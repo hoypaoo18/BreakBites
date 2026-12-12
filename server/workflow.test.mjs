@@ -1,11 +1,12 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve, sep } from "node:path"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
+import {starterStores,starterMenu} from "./catalog.mjs"
 
 test("customer and staff ordering workflow", async (t) => {
   const tempRoot = resolve(tmpdir()),
@@ -60,8 +61,11 @@ test("customer and staff ordering workflow", async (t) => {
       throw new Error("Unsafe cleanup path")
     rmSync(dataDir, { recursive: true, force: true })
   })
+  const legacySnapshot=JSON.stringify({schemaVersion:3,stores:starterStores,menu:starterMenu,orders:[]},null,2)
+  writeFileSync(resolve(dataDir,"cafeteria.json"),legacySnapshot)
   await start()
   async function request(path, method = "GET", body, token) {
+    if (path === "/staff/login" && body) body = { username: "staff", ...body }
     const response = await fetch(base + "/api" + path, {
       method,
       headers: {
@@ -72,6 +76,12 @@ test("customer and staff ordering workflow", async (t) => {
     })
     return { status: response.status, value: await response.json(), retryAfter: response.headers.get("retry-after") }
   }
+  await t.test('legacy JSON is imported once, backed up, and replaced by SQLite persistence',()=>{
+    assert.equal(readFileSync(resolve(dataDir,'cafeteria.json'),'utf8'),legacySnapshot)
+    assert.equal(readFileSync(resolve(dataDir,'cafeteria.json.before-sqlite.json'),'utf8'),legacySnapshot)
+    assert.ok(existsSync(resolve(dataDir,'breakbite.sqlite')))
+    assert.equal(readFileSync(resolve(dataDir,'breakbite.sqlite')).subarray(0,16).toString(),'SQLite format 3\0')
+  })
   const payload = {
     requestId: randomUUID(),
     retryKey: randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
@@ -81,7 +91,7 @@ test("customer and staff ordering workflow", async (t) => {
     items: [{ id: "adobo", quantity: 2, price: 1 }],
     expectedTotal: 120,
   }
-  let receipt, staffToken
+  let receipt, staffToken, posReceipt, posCashReceiptNo
   await t.test(
     "menu is explicit sample data; staff data is protected",
     async () => {
@@ -307,6 +317,10 @@ test("customer and staff ordering workflow", async (t) => {
         400,
       )
       for (const status of ["preparing", "ready", "completed"]) {
+        if (status === 'completed') {
+          assert.equal((await request(path,'PATCH',{status},staffToken)).status,409)
+          assert.equal((await request(path+'/payment','POST',{storeId:'kitchen',requestId:'1'.repeat(64),method:'cash',received:200},staffToken)).status,201)
+        }
         assert.equal(
           (await request(path, "PATCH", { status }, staffToken)).status,
           200,
@@ -355,6 +369,8 @@ test("customer and staff ordering workflow", async (t) => {
     assert.equal((await request('/orders/'+mixed.order.id,'GET',undefined,mixed.token)).value.order.status,'preparing')
     await request(path,'PATCH',{storeId:'drinks',status:'ready'},staffToken)
     assert.equal((await request('/orders/'+mixed.order.id,'GET',undefined,mixed.token)).value.order.status,'ready')
+    await request(path+'/payment','POST',{storeId:'silog',requestId:'2'.repeat(64),method:'cash',received:100},staffToken)
+    await request(path+'/payment','POST',{storeId:'drinks',requestId:'3'.repeat(64),method:'gcash',reference:'DEMO-MIXED-0001',confirmed:true},staffToken)
     await request(path,'PATCH',{storeId:'silog',status:'completed'},staffToken)
     assert.equal((await request('/orders/'+mixed.order.id,'GET',undefined,mixed.token)).value.order.status,'ready')
     await request(path,'PATCH',{storeId:'drinks',status:'completed'},staffToken)
@@ -388,6 +404,48 @@ test("customer and staff ordering workflow", async (t) => {
     assert.equal(cancelled.value.order.amountDue,0)
     assert.equal((await request('/orders/'+created.order.id+'/cancel','POST',{},created.token)).status,400)
   })
+  await t.test('POS records independent Cash/GCash payments and blocks false or duplicate paid receipts',async()=>{
+    const input={...payload,requestId:randomUUID(),paymentMethod:'gcash',items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}],expectedTotal:85}
+    const created=await request('/orders','POST',input)
+    assert.equal(created.status,201)
+    posReceipt=created.value
+    assert.equal(posReceipt.order.preferredPaymentMethod,'gcash')
+    assert.equal(posReceipt.order.paymentRequired,true)
+    assert.equal((await request('/orders','POST',{...input,paymentMethod:'cash'})).status,409)
+    const path='/staff/orders/'+posReceipt.order.id
+    const cash={storeId:'silog',requestId:'4'.repeat(64),method:'cash',received:100}
+    assert.equal((await request(path+'/payment','POST',cash)).status,401)
+    for(const received of [69,70.001,null]) assert.equal((await request(path+'/payment','POST',{...cash,received},staffToken)).status,400)
+    for(const status of ['preparing','ready']) await request(path,'PATCH',{storeId:'silog',status},staffToken)
+    assert.equal((await request(path,'PATCH',{storeId:'silog',status:'completed'},staffToken)).status,409)
+    const paid=await request(path+'/payment','POST',cash,staffToken)
+    assert.equal(paid.status,201)
+    const record=paid.value.order.fulfillments.find(part=>part.storeId==='silog').payment
+    assert.equal(record.amount,70)
+    assert.equal(record.change,30)
+    posCashReceiptNo=record.receiptNumber
+    assert.equal(record.requestId,undefined)
+    assert.equal(record.requestHash,undefined)
+    const duplicate=await request(path+'/payment','POST',cash,staffToken)
+    assert.equal(duplicate.status,200)
+    assert.equal(duplicate.value.order.fulfillments.find(part=>part.storeId==='silog').payment.receiptNumber,posCashReceiptNo)
+    assert.equal((await request(path+'/payment','POST',{...cash,received:101},staffToken)).status,409)
+    const gcash={storeId:'drinks',requestId:'5'.repeat(64),method:'gcash',reference:'DEMO-POS-AB1234',confirmed:true}
+    assert.equal((await request(path+'/payment','POST',{...gcash,confirmed:false},staffToken)).status,400)
+    const digital=await request(path+'/payment','POST',gcash,staffToken)
+    assert.equal(digital.status,201)
+    const publicReceipt=await request('/orders/'+posReceipt.order.id,'GET',undefined,posReceipt.token)
+    assert.equal(publicReceipt.value.order.fulfillments.find(part=>part.storeId==='drinks').payment.reference,'••••1234')
+    assert.equal((await request(path,'PATCH',{storeId:'drinks',status:'cancelled'},staffToken)).status,409)
+    assert.equal((await request('/orders/'+posReceipt.order.id+'/cancel','POST',{},posReceipt.token)).status,409)
+    const another=await request('/orders','POST',{...payload,requestId:randomUUID(),items:[{id:'water',quantity:1}],expectedTotal:15})
+    const otherPath='/staff/orders/'+another.value.order.id
+    assert.equal((await request(otherPath+'/payment','POST',{...gcash,reference:'demo pos ab1234'},staffToken)).status,409)
+    await request(otherPath,'PATCH',{storeId:'drinks',status:'cancelled'},staffToken)
+    assert.equal((await request(otherPath+'/payment','POST',{storeId:'drinks',requestId:'6'.repeat(64),method:'cash',received:15},staffToken)).status,409)
+    assert.equal((await request(path,'PATCH',{storeId:'silog',status:'completed'},staffToken)).status,200)
+    for(const status of ['preparing','ready','completed']) assert.equal((await request(path,'PATCH',{storeId:'drinks',status},staffToken)).status,200)
+  })
   await t.test(
     "logout revokes access and restart preserves orders and menu",
     async () => {
@@ -409,6 +467,9 @@ test("customer and staff ordering workflow", async (t) => {
       )
       assert.equal(order.value.order.status, "completed")
       assert.equal(order.value.order.total, 120)
+      const pos=await request('/orders/'+posReceipt.order.id,'GET',undefined,posReceipt.token)
+      assert.equal(pos.value.order.fulfillments.find(part=>part.storeId==='silog').payment.receiptNumber,posCashReceiptNo)
+      assert.equal(pos.value.order.fulfillments.find(part=>part.storeId==='drinks').payment.amount,15)
       const menu = await request("/menu")
       const adobo = menu.value.items.find((item) => item.id === "adobo")
       assert.equal(adobo.price, 90)
@@ -419,6 +480,166 @@ test("customer and staff ordering workflow", async (t) => {
       )
     },
   )
+  await t.test('SR sign-in scopes student orders while teachers and guests can still order', async () => {
+    assert.equal((await request('/student/orders')).status,401)
+    assert.equal((await request('/student/session')).status,401)
+    for (const srCode of ['20-00001','29-00001','23-0000'])
+      assert.equal((await request('/student/login','POST',{srCode})).status,400)
+    const a=await request('/student/login','POST',{srCode:'21-00001'})
+    const b=await request('/student/login','POST',{srCode:'28-00002'})
+    assert.equal(a.status,200)
+    assert.equal(b.status,200)
+    assert.equal((await request('/staff/orders','GET',undefined,a.value.token)).status,401)
+    const input={...payload,requestId:randomUUID(),name:'Student workflow',items:[{id:'water',quantity:1}],expectedTotal:15,studentSrCode:'28-00002',customerType:'teacher'}
+    const created=await request('/orders','POST',input,a.value.token)
+    assert.equal(created.status,201)
+    assert.equal(created.value.order.studentSrCode,'21-00001')
+    assert.equal(created.value.order.customerType,'student')
+    const path='/orders/'+created.value.order.id
+    assert.equal((await request(path,'GET',undefined,a.value.token)).status,200)
+    assert.equal((await request(path,'GET',undefined,b.value.token)).status,404)
+    assert.equal((await request(path+'/cancel','POST',{},b.value.token)).status,404)
+    assert.equal((await request('/orders','POST',input,a.value.token)).status,200)
+    assert.equal((await request('/orders','POST',input,b.value.token)).status,403)
+    assert.equal((await request('/orders','POST',input)).status,403)
+    const teacher=await request('/orders','POST',{...input,requestId:randomUUID(),name:'Teacher workflow',customerType:'teacher'})
+    assert.equal(teacher.status,201)
+    assert.equal(teacher.value.order.customerType,'teacher')
+    assert.equal(teacher.value.order.studentSrCode,undefined)
+    const own=await request('/student/orders','GET',undefined,a.value.token)
+    assert.deepEqual(own.value.orders.map(order=>order.id),[created.value.order.id])
+    assert.equal(own.value.orders[0].token,undefined)
+    assert.deepEqual((await request('/student/orders','GET',undefined,b.value.token)).value.orders,[])
+    assert.equal((await request('/student/logout','POST',{},a.value.token)).status,200)
+    assert.equal((await request('/student/session','GET',undefined,a.value.token)).status,401)
+    assert.equal((await request('/orders','POST',{...input,requestId:randomUUID()},a.value.token)).status,401)
+    assert.equal((await request(path,'GET',undefined,a.value.token)).status,404)
+    await stop()
+    await start()
+    assert.equal((await request('/student/session','GET',undefined,b.value.token)).status,401)
+    const again=await request('/student/login','POST',{srCode:'21-00001'})
+    assert.equal((await request(path,'GET',undefined,again.value.token)).status,200)
+    assert.equal((await request('/student/orders','GET',undefined,again.value.token)).value.orders[0].id,created.value.order.id)
+    assert.equal((await request('/orders/'+receipt.order.id,'GET',undefined,receipt.token)).status,200)
+  })
+  await t.test('demo QR confirms exact totals once, hides secrets and persists simulated receipts', async () => {
+    const created=await request('/orders','POST',{...payload,requestId:randomUUID(),name:'Private name',notes:'Private notes',items:[{id:'water',quantity:1},{id:'buko',quantity:1}],expectedTotal:35})
+    assert.equal(created.status,201)
+    const path='/orders/'+created.value.order.id
+    assert.equal((await request(path+'/demo-qr','POST',{})).status,404)
+    const issued=await request(path+'/demo-qr','POST',{},created.value.token)
+    assert.equal(issued.status,200)
+    assert.equal(issued.value.amountCents,3500)
+    const qr='/demo-qr/'+issued.value.id
+    const input={token:issued.value.token,amountCents:3500}
+    assert.equal((await request(qr+'/preview','POST',{...input,amountCents:1})).status,409)
+    assert.equal((await request(qr+'/confirm','POST',input)).status,400)
+    assert.equal((await request(qr+'/preview','POST',input)).value.order,undefined)
+    const paid=await request(qr+'/confirm','POST',{...input,acknowledgeDemo:true})
+    assert.equal(paid.status,200)
+    assert.equal(paid.value.invoice.status,'paid')
+    assert.equal(paid.value.order.name,'Demo QR payer')
+    assert.equal(paid.value.order.notes,'')
+    assert.equal(paid.value.order.demoQrSessions,undefined)
+    assert.ok(paid.value.order.fulfillments.every(part=>part.payment.simulated))
+    const again=await request(qr+'/confirm','POST',{...input,acknowledgeDemo:true})
+    assert.deepEqual(again.value.order.fulfillments,paid.value.order.fulfillments)
+    const own=await request(path,'GET',undefined,created.value.token)
+    assert.equal(own.value.order.demoQrSessions,undefined)
+    assert.equal((await request(path+'/demo-qr','POST',{},created.value.token)).status,409)
+    await stop();await start()
+    assert.equal((await request(qr+'/preview','POST',input)).value.invoice.status,'paid')
+  })
+  await t.test('central staff manages all stalls and one atomic payment allocates to each stall', async()=>{
+    const login=await request('/staff/login','POST',{username:'staff',password,role:'admin'})
+    assert.deepEqual(login.value.user,{username:'staff',role:'staff'})
+    const staff=login.value.token
+    assert.equal((await request('/staff/accounts','GET',undefined,staff)).status,404)
+    assert.equal((await request('/staff/login','POST',{username:'admin',password})).status,401)
+    assert.equal((await request('/staff/login','POST',{username:'silog',password})).status,401)
+    const created=await request('/orders','POST',{...payload,requestId:randomUUID(),items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}],expectedTotal:85})
+    assert.equal(created.status,201)
+    const id=created.value.order.id,path='/staff/orders/'+id
+    const list=await request('/staff/orders','GET',undefined,staff)
+    assert.equal(list.value.orders.find(order=>order.id===id).fulfillments.length,2)
+    assert.equal((await request(path+'/collect','POST',{},staff)).status,409)
+    const input={requestId:'c'.repeat(64),method:'cash',received:100,expectedTotal:85}
+    assert.equal((await request(path+'/counter-payment','POST',{...input,received:80},staff)).status,400)
+    assert.equal((await request(path+'/counter-payment','POST',{...input,expectedTotal:1},staff)).status,409)
+    const paid=await request(path+'/counter-payment','POST',input,staff)
+    assert.equal(paid.status,201)
+    assert.equal(paid.value.collection.amount,85);assert.equal(paid.value.collection.change,15)
+    assert.deepEqual(paid.value.order.fulfillments.map(part=>part.payment.amount).sort((a,b)=>a-b),[15,70])
+    assert.ok(paid.value.order.fulfillments.every(part=>part.payment.recordedBy==='staff'&&part.payment.collectionId===paid.value.collection.id))
+    assert.equal(paid.value.order.counterPayments[0].requestHash,undefined)
+    const retry=await request(path+'/counter-payment','POST',input,staff)
+    assert.equal(retry.status,200);assert.equal(retry.value.collection.receiptNumber,paid.value.collection.receiptNumber)
+    assert.equal(retry.value.order.counterPayments.length,1)
+    assert.equal((await request(path+'/counter-payment','POST',{...input,received:200},staff)).status,409)
+    for(const storeId of ['silog','drinks'])for(const status of ['preparing','ready'])assert.equal((await request(path,'PATCH',{storeId,status},staff)).status,200)
+    const collected=await request(path+'/collect','POST',{},staff)
+    assert.equal(collected.status,200);assert.ok(collected.value.order.fulfillments.every(part=>part.status==='completed'))
+    assert.equal((await request('/staff/menu/water','PATCH',{price:15,soldOut:false},staff)).status,200)
+    const gc=await request('/orders','POST',{...payload,requestId:randomUUID(),items:[{id:'tapsilog',quantity:1},{id:'water',quantity:1}],expectedTotal:85})
+    const ginput={requestId:'d'.repeat(64),method:'gcash',reference:'CENTRAL-GCASH-123456',expectedTotal:85,confirmed:true}
+    assert.equal((await request('/staff/orders/'+gc.value.order.id+'/counter-payment','POST',{...ginput,confirmed:false},staff)).status,400)
+    const gpaid=await request('/staff/orders/'+gc.value.order.id+'/counter-payment','POST',ginput,staff)
+    assert.equal(gpaid.status,201);assert.equal(gpaid.value.order.fulfillments.length,2)
+    assert.ok(gpaid.value.order.fulfillments.every(part=>part.payment.reference===ginput.reference))
+    const customer=await request('/orders/'+gc.value.order.id,'GET',undefined,gc.value.token)
+    assert.equal(customer.value.order.total,85);assert.ok(customer.value.order.counterPayments[0].reference.startsWith('••••'))
+    await stop();await start()
+    const again=(await request('/staff/login','POST',{username:'staff',password})).value.token
+    const saved=(await request('/staff/orders','GET',undefined,again)).value.orders.find(order=>order.id===id)
+    assert.equal(saved.counterPayments[0].receiptNumber,paid.value.collection.receiptNumber)
+  })
+  await t.test('pickup windows limit concurrent bookings, preserve numbers on retry and persist staff seating', async () => {
+    const login = await request('/staff/login', 'POST', { password })
+    const staff = login.value.token
+    assert.equal((await request('/staff/seating', 'PATCH', { seatingStatus: 'full' })).status, 401)
+    assert.equal((await request('/staff/seating', 'PATCH', { seatingStatus: 'unknown' }, staff)).status, 400)
+    for (const seatingStatus of ['available', 'limited', 'full']) {
+      assert.equal((await request('/staff/seating', 'PATCH', { seatingStatus }, staff)).status, 200)
+      assert.equal((await request('/menu')).value.seatingStatus, seatingStatus)
+    }
+
+    // Pick a later offered window to avoid a test crossing the booking cutoff.
+    const slots = (await request('/menu')).value.pickupSlots
+    const window = slots[2]
+    const scheduled = { ...payload, items: [{ id: 'water', quantity: 1 }], expectedTotal: 15 }
+    const inputs = Array.from({ length: window.remaining + 1 }, () => ({
+      ...scheduled, pickupStart: window.start, requestId: randomUUID(),
+    }))
+    const results = await Promise.all(inputs.map(input => request('/orders', 'POST', input)))
+    const booked = results.filter(result => result.status === 201)
+    assert.equal(booked.length, window.remaining)
+    assert.equal(results.filter(result => result.status === 409).length, 1)
+    assert.equal(new Set(booked.map(result => result.value.order.pickupNumber)).size, booked.length)
+    assert.equal((await request('/menu')).value.pickupSlots.find(slot => slot.start === window.start).remaining, 0)
+
+    const firstIndex = results.findIndex(result => result.status === 201)
+    const first = results[firstIndex].value
+    assert.match(first.order.pickupNumber, /^P-\d{3,}$/)
+    assert.deepEqual(first.order.pickupSlot, { start: window.start, end: window.end })
+    const retry = await request('/orders', 'POST', inputs[firstIndex])
+    assert.equal(retry.status, 200)
+    assert.equal(retry.value.order.pickupNumber, first.order.pickupNumber)
+    assert.equal((await request('/orders', 'POST', { ...inputs[firstIndex], pickupStart: slots[3].start })).status, 409)
+    assert.equal((await request('/orders', 'POST', { ...scheduled, requestId: randomUUID(), pickupStart: '2020-01-01T00:00:00.000Z' })).status, 409)
+
+    const path = '/orders/' + first.order.id
+    assert.equal((await request(path + '/cancel', 'POST', {}, first.token)).status, 200)
+    assert.equal((await request('/menu')).value.pickupSlots.find(slot => slot.start === window.start).remaining, 1)
+    await stop()
+    await start()
+    assert.equal((await request('/menu')).value.seatingStatus, 'full')
+    const saved = (await request(path, 'GET', undefined, first.token)).value.order
+    assert.equal(saved.pickupNumber, first.order.pickupNumber)
+    assert.deepEqual(saved.pickupSlot, first.order.pickupSlot)
+    const next = await request('/orders', 'POST', { ...scheduled, requestId: randomUUID(), pickupStart: window.start })
+    assert.equal(next.status, 201)
+    assert.ok(!booked.some(result => result.value.order.pickupNumber === next.value.order.pickupNumber))
+  })
   await t.test('rapid submissions are limited while authorized retries remain safe', async () => {
     await stop()
     await start()

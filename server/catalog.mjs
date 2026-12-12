@@ -45,8 +45,16 @@ function migrateStores(db) {
 }
 
 export function migrateCatalog(db) {
+  let nutritionUpdated = false
+  for (const seed of starterMenu) {
+    const item = db.menu.find(item => item.id === seed.id)
+    if (item && item.caloriesKcal === undefined) {
+      item.caloriesKcal = seed.caloriesKcal
+      nutritionUpdated = true
+    }
+  }
   const migratedStores = migrateStores(db)
-  if ((db.schemaVersion || 1) >= 3) return migratedStores
+  if ((db.schemaVersion || 1) >= 3) return migratedStores || nutritionUpdated
   for (const seed of starterMenu) {
     const item = db.menu.find(item => item.id === seed.id)
     if (!item) continue

@@ -9,11 +9,11 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:8443. This starts Vite and the ordering server together. If Vite is already running, start only the API with `npm run server`.
+Use Node.js 24.14 or later. Open http://localhost:8443. This starts Vite and the ordering server together. If Vite is already running, start only the API with `npm run server`.
 
-Select **Staff sign in** in the footer. On first server startup, a random staff password is saved to `data/staff-password.txt`. Read it locally; do not commit or share it. You may instead set the `STAFF_PASSWORD` environment variable before starting the server. Staff sessions expire after eight hours and sign-out revokes the session.
+Click the header logo or **Staff sign in**. The staff username is `staff`. Set the password with `STAFF_PASSWORD` or use the password stored locally in `data/staff-password.txt`. Staff serves all stalls from **Orders**, **Menu & prices**, and **Cashier & pickup**.
 
-The central staff screen receives actual orders saved by the local server. Filter by food stall, confirm that stall’s items, mark them ready, then mark them collected. Students see separate updates for every stall in their order. One stall becoming ready does not mark the entire order ready. Payment and collection happen at each store. The app does not process online payments.
+**Cashier & pickup** collects one payment for the remaining order balance, calculates change, saves exact stall allocations atomically and prints one counter receipt. **Stall allocation records** separates Cash/manual GCash from simulated payments. Students pay and collect centrally; staff coordinates all stalls. Combined pickup requires every active stall to be ready and paid. Automatic allocation is a system record, not a real transfer to stall owners. See [current counter workflow](docs/staff-access-control.md).
 
 ## Affordable sample menu and photos
 
@@ -22,6 +22,18 @@ The December 9 menu update keeps all nine stores and 36 items, with sample meals
 Food photos are AI-generated representative images stored locally under `public/food/`; actual servings may differ. Nine optimized WebP atlases contain 36 individual food views and total about 1.6 MB. No third-party image host is needed. Menu cards, item details, add confirmation and cart use the same photo mapping. Failed photos show a neutral fallback and do not block ordering.
 
 Existing installations back up `data/cafeteria.json` to `data/cafeteria.json.before-affordable-menu-v3.json` before migrating. Untouched starter prices update once; differing staff prices, availability, custom descriptions and existing order snapshots stay intact. [Menu table and verification](docs/affordable-menu-update.md). [Image prompts and assets](docs/food-photo-prompts.md).
+
+## Student sign-in and teacher/guest access
+
+Students can select **Student sign in** and enter an SR code in `YY-XXXXX` format with a prefix from `21` through `28`. Complete valid input signs in automatically, with no password. This demo validates only the format and batch range; it does not verify enrollment or connect to official BSU records.
+
+Teachers and guests can order without an SR code. Select **Teacher** or **Guest** at checkout and enter the pickup name. Counter staff uses a separate username and password. Pay-at-counter and the nine-store menu remain unchanged. See [SR login behavior and test results](docs/sr-code-login.md).
+
+Teachers also have optional **Scan Teacher ID** and **Upload ID Photo** controls at checkout. Camera capture/file preview works locally; recognition and verification are pending a sample ID. Photos are not saved or sent to the server. See [teacher ID scan behavior and checks](docs/teacher-id-scan.md).
+
+## Cash / GCash POS and receipts
+
+Checkout offers **Cash** or **GCash** and a combined order total. An **order slip** opens for printing after order placement by default; it is explicitly not proof of payment. The cashier can collect one combined payment, or record a stall-specific payment for reconciliation: Cash includes amount received and change, while GCash requires a reference and acknowledgment of the actual received amount. A **paid receipt** is available only after payment is saved. New orders must be paid before collection. Existing historical payments are not invented or backfilled. See [POS workflow, printing and verification](docs/pos-cash-gcash.md).
 
 ## Sample stores
 
@@ -39,7 +51,11 @@ Each store starts with four menu items. Choose a store on the customer screen to
 
 Example using sample prices: order Chicken Adobo from Home-style Kitchen for ₱60 and Buko Juice from Fresh Drinks for ₱20. Checkout shows two store subtotals and a ₱80 combined total. Each store confirms and prepares its own items.
 
-The current staff login manages all stores centrally. Store filters organize the work; they do not create separate vendor accounts or restrict a staff user to one stall.
+Central staff can manage all stores. Stall filters organize preparation; payment and pickup happen at the central counter. Each store keeps its own item totals and preparation status, and payment allocations use those saved totals.
+
+## Pickup windows and seating
+
+Staff sets the dining room status to **Seats available**, **Limited**, or **Full**. Customers see it at checkout before choosing dine-in or takeout. Checkout offers 10-minute pickup windows with up to five orders per window. Each successful order receives a pickup number shown in My Orders, on the order slip and paid receipt, and in the staff cashier search.
 
 ## Build and check
 
@@ -52,9 +68,18 @@ npm start
 
 `npm start` serves the built app and API at http://localhost:3001. `npm run preview` needs `npm run server` running alongside it.
 
+## Online demo and public rollout
+
+The app uses Node.js 24.14 or newer and SQLite. A hosted demo can run on one Node.js web service with a persistent disk. XAMPP is unnecessary for this stack.
+
+- Build with `npm ci && npm run build` and start with `npm start`.
+- Set `DATA_DIR` to the persistent disk's mount path. Run one Node process against the database and verify backup and restore before relying on it.
+- Behind a managed HTTPS proxy, configure `API_HOST=0.0.0.0` and set `API_PORT` to the port the host routes to. Use a unique `STAFF_PASSWORD` stored as a host secret.
+- Use sample orders and restricted access for the online demo. For public student use, verify student identity before granting access to order history. The current SR sign-in checks code format only. Keep simulated QR payments in the demo environment and use verified cash or manual GCash at a real counter.
+
 ## Data and limits
 
-- Starter stores: `server/stores.json`. Starter menu: `server/menu.json`. Data lives in `data/cafeteria.json`; subsequent staff edits persist there.
+- Starter stores: `server/stores.json`. Starter menu: `server/menu.json`. Live data is stored in `data/breakbite.sqlite`. On first database startup, the previous `data/cafeteria.json` is imported and copied to `data/cafeteria.json.before-sqlite.json`; later edits persist only in SQLite. The original JSON is retained as historical backup.
 - Existing installations migrate automatically to the nine-store catalog. Edited prices, availability and earlier orders remain. A pre-migration backup is saved as `data/cafeteria.json.before-stores-v2.json`. Earlier orders keep their original central counter rather than being attributed to new stores.
 - Each new order records the store ID and name alongside item prices. Store subtotals and statuses persist. Cancelling one store’s items leaves the other stores untouched and excludes cancelled items from the payable total while retaining the original order total for history.
 - Orders and price snapshots persist across server restarts. Back up the `data` folder. Use one server process per data folder.
@@ -62,3 +87,9 @@ npm start
 - Staff can change prices and availability; order totals always use server prices. Prices refresh on the customer screen every 15 seconds. Each item is limited to 20 units per order.
 - The local server binds to loopback by default. This is a working local starter, not a deployed ordering service. For public use, verify the menu and campus details, deploy behind HTTPS, use appropriate persistent storage, and configure staff access and retention for customer data.
 - Estimated 3–5 minute preparation starts after staff confirmation and is not guaranteed.
+
+Demo QR payment guide: [docs/demo-gcash-qr.md](docs/demo-gcash-qr.md). Simulation only; no real money.
+
+## Database
+
+Run `npm run db:status` to check table counts, foreign keys and database integrity. [Schema](server/schema.sql) · [storage, migration and scan guide](docs/database.md). QR payments use the BreakBite scanner/test wallet; a database does not make the QR payable in the actual GCash app.

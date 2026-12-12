@@ -1,0 +1,13 @@
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE TABLE IF NOT EXISTS menu_items (id TEXT PRIMARY KEY, store_id TEXT NOT NULL REFERENCES stores(id), price_cents INTEGER NOT NULL CHECK(price_cents > 0), position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, student_sr_code TEXT, status TEXT NOT NULL, total_cents INTEGER NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE INDEX IF NOT EXISTS orders_student ON orders(student_sr_code);
+CREATE TABLE IF NOT EXISTS order_items (order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE, item_id TEXT NOT NULL, store_id TEXT NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(order_id,item_id));
+CREATE TABLE IF NOT EXISTS fulfillments (order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE, store_id TEXT NOT NULL, status TEXT NOT NULL, total_cents INTEGER NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(order_id,store_id));
+CREATE INDEX IF NOT EXISTS fulfillment_queue ON fulfillments(store_id,status);
+CREATE TABLE IF NOT EXISTS payments (order_id TEXT NOT NULL, store_id TEXT NOT NULL, amount_cents INTEGER NOT NULL, method TEXT NOT NULL, simulated INTEGER NOT NULL, reference TEXT, receipt_number TEXT NOT NULL UNIQUE, payload TEXT NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(order_id,store_id), FOREIGN KEY(order_id,store_id) REFERENCES fulfillments(order_id,store_id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS counter_payments (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE, amount_cents INTEGER NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE TABLE IF NOT EXISTS qr_sessions (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE INDEX IF NOT EXISTS qr_expiry ON qr_sessions(expires_at);

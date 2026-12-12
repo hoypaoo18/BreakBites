@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,6 +17,12 @@ import {
 } from "lucide-react"
 import {
   api,
+  ApiError,
+  paymentSummary,
+  pickupWindowLabel,
+  seatingLabels,
+  orderStores,
+  type PaymentMethod,
   MAX_DISTINCT_ITEMS,
   money,
   statusLabel,
@@ -24,11 +30,18 @@ import {
   type CartLine,
   type FoodItem,
   type Order,
+  type PickupSlot,
+  type PickupWindow,
+  type SeatingStatus,
+  type StudentSession,
 } from "./menu"
 import { secureReference } from "./order-reference"
 import Staff from "./Staff"
 import FoodPhoto from "./FoodPhoto"
+import TeacherIdScan from "./TeacherIdScan"
+import { printReceipt } from "./Receipt"
 import OrderStores from './OrderStores'
+import DemoQr from './DemoQr'
 
 type Receipt = {
   order: Order
@@ -45,6 +58,8 @@ type ConfirmedAction =
   | {
       kind: "ordered"
       orderId: string
+      pickupNumber?: string
+      pickupSlot?: PickupWindow
       customerName: string
       total: number
     }
@@ -77,8 +92,8 @@ function initialCart(): CartLine[] {
     return true
   })
 }
-function initialReceipts(): Receipt[] {
-  const value = read<unknown>("lian.receipts.v2", [])
+function initialReceipts(key: string): Receipt[] {
+  const value = read<unknown>(key, [])
   return Array.isArray(value)
     ? value.filter(
         (entry) =>
@@ -88,12 +103,15 @@ function initialReceipts(): Receipt[] {
       )
     : []
 }
-function initialDraft() {
-  const value = read<Record<string, unknown> | null>("lian.checkout.v2", null)
+function initialDraft(key: string) {
+  const value = read<Record<string, unknown> | null>(key, null)
   return {
     name: typeof value?.name === "string" ? value.name.slice(0, 80) : "",
     notes: typeof value?.notes === "string" ? value.notes.slice(0, 300) : "",
     type: value?.type === "dine-in" ? "dine-in" as const : "takeout" as const,
+    customerType: value?.customerType === "teacher" ? "teacher" as const : "guest" as const,
+    paymentMethod: value?.paymentMethod === "gcash" ? "gcash" as const : "cash" as const,
+    pickupStart: typeof value?.pickupStart === "string" ? value.pickupStart : "",
     retryKey: typeof value?.retryKey === "string" && /^[a-f0-9]{64}$/.test(value.retryKey)
       ? value.retryKey : secureReference(),
     requestId:
@@ -104,12 +122,21 @@ function initialDraft() {
         : secureReference(),
   }
 }
-export default function ModernApp() {
-  const [draft] = useState(initialDraft)
+export default function ModernApp({ student, onStudentExpired, studentControls }: {
+  student: StudentSession | null
+  onStudentExpired: () => void
+  studentControls: ReactNode
+}) {
+  const receiptsKey = student ? `lian.student.${student.student.srCode}.receipts.v1` : "lian.receipts.v2"
+  const draftKey = student ? `lian.student.${student.student.srCode}.checkout.v1` : "lian.checkout.v2"
+  const [draft] = useState(() => initialDraft(draftKey))
   const [page, setPage] =
     useState<"menu" | "cart" | "checkout" | "orders" | "staff">("menu")
   const [menu, setMenu] = useState<FoodItem[]>([])
   const [stores, setStores] = useState<FoodStore[]>([])
+  const [seatingStatus, setSeatingStatus] = useState<SeatingStatus | null>(null)
+  const [pickupSlots, setPickupSlots] = useState<PickupSlot[]>([])
+  const [pickupStart, setPickupStart] = useState(draft.pickupStart)
   const [selectedStores, setSelectedStores] = useState<string[]>([])
   const [visibleCount, setVisibleCount] = useState(8)
   const [loading, setLoading] = useState(true)
@@ -121,7 +148,7 @@ export default function ModernApp() {
       ? value.filter((id) => typeof id === "string")
       : []
   })
-  const [receipts, setReceipts] = useState<Receipt[]>(initialReceipts)
+  const [receipts, setReceipts] = useState<Receipt[]>(() => initialReceipts(receiptsKey).map(receipt => ({ ...receipt, token: student?.token || receipt.token })))
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("All")
   const [savedOnly, setSavedOnly] = useState(false)
@@ -135,7 +162,10 @@ export default function ModernApp() {
   const [cancelling, setCancelling] = useState(false)
   const [confirmedAction, setConfirmedAction] =
     useState<ConfirmedAction | null>(null)
-  const [name, setName] = useState(draft.name)
+  const [name, setName] = useState(draft.name || (student ? `SR ${student.student.srCode}` : ""))
+  const [customerType, setCustomerType] = useState<"teacher" | "guest">(draft.customerType)
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(draft.paymentMethod)
+  const [autoPrint, setAutoPrint] = useState(() => read<unknown>("lian.autoPrint.v1", true) !== false)
   const [type, setType] = useState<"takeout" | "dine-in">(draft.type)
   const [notes, setNotes] = useState(draft.notes)
   const [busy, setBusy] = useState(false)
@@ -155,9 +185,14 @@ export default function ModernApp() {
   async function loadMenu() {
     setMenuError("")
     try {
-      const result = await api<{ items: FoodItem[], stores: FoodStore[] }>("/menu")
+      const result = await api<{
+        items: FoodItem[], stores: FoodStore[],
+        seatingStatus: SeatingStatus | null, pickupSlots: PickupSlot[],
+      }>("/menu")
       setMenu(result.items)
       setStores(result.stores)
+      setSeatingStatus(result.seatingStatus ?? null)
+      setPickupSlots(result.pickupSlots ?? [])
     } catch (err) {
       setMenuError((err as Error).message)
     } finally {
@@ -171,20 +206,22 @@ export default function ModernApp() {
   }, [])
   useEffect(() => {
     try {
-      localStorage.setItem("lian.receipts.v2", JSON.stringify(receipts))
+      // Student sessions belong in sessionStorage, never in persistent receipt caches.
+      localStorage.setItem(receiptsKey, JSON.stringify(student ? receipts.map(({ order }) => ({ order, token: "" })) : receipts))
       localStorage.setItem("lian.cart.v2", JSON.stringify(cart))
       localStorage.setItem("lian.favorites.v2", JSON.stringify(favorites))
       localStorage.setItem(
-        "lian.checkout.v2",
-        JSON.stringify({ name, type, notes, requestId: requestId.current, retryKey: retryKey.current }),
+        draftKey,
+        JSON.stringify({ name, type, notes, customerType, paymentMethod, pickupStart, requestId: requestId.current, retryKey: retryKey.current }),
       )
+      localStorage.setItem("lian.autoPrint.v1",JSON.stringify(autoPrint))
       setStorageError("")
     } catch {
       setStorageError(
         "Your browser could not save your cart or order history. Keep this page open.",
       )
     }
-  }, [cart, favorites, receipts, name, type, notes])
+  }, [cart, favorites, receipts, name, type, notes, customerType, paymentMethod, autoPrint, pickupStart, receiptsKey, draftKey])
   useEffect(() => {
     setError("")
     if (page === "menu" && scrollToMenuRef.current) {
@@ -217,6 +254,18 @@ export default function ModernApp() {
     if (page !== "orders") return
     let active = true
     async function update() {
+      if (student) {
+        try {
+          const result = await api<{ orders: Order[] }>("/student/orders", { headers: { Authorization: `Bearer ${student.token}` } })
+          if (active) { setReceipts(result.orders.map(order => ({ order, token: student.token }))); setError("") }
+        } catch (err) {
+          if (active) {
+            if (err instanceof ApiError && err.status === 401) onStudentExpired()
+            else setError((err as Error).message)
+          }
+        }
+        return
+      }
       const updated = await Promise.allSettled(
         receipts.map(async (receipt) => {
           const result = await api<{ order: Order }>(
@@ -399,7 +448,7 @@ export default function ModernApp() {
   }
   async function placeOrder(event: React.FormEvent) {
     event.preventDefault()
-    if (submitting.current || !cart.length || invalid || menuError) return
+    if (submitting.current || !cart.length || invalid || menuError || !pickupStart) return
     if (overCartLimit) { setError(cartLimitMessage); return }
     submitting.current = true
     setBusy(true)
@@ -407,8 +456,12 @@ export default function ModernApp() {
     try {
       const receipt = await api<Receipt>("/orders", {
         method: "POST",
+        ...(student ? { headers: { Authorization: `Bearer ${student.token}` } } : {}),
         body: JSON.stringify({
           name,
+          customerType,
+          paymentMethod,
+          pickupStart,
           type,
           notes,
           items: cart,
@@ -418,23 +471,31 @@ export default function ModernApp() {
         }),
       })
       setReceipts((current) => [
-        receipt,
+        { ...receipt, token: student?.token || receipt.token },
         ...current.filter((entry) => entry.order.id !== receipt.order.id),
       ])
       retryKey.current = secureReference()
       setCart([])
-      setName("")
+      setName(student ? `SR ${student.student.srCode}` : "")
       setType("takeout")
+      setPickupStart("")
       setNotes("")
       requestId.current = secureReference()
       setConfirmedAction({
         kind: "ordered",
         orderId: receipt.order.id,
+        pickupNumber: receipt.order.pickupNumber,
+        pickupSlot: receipt.order.pickupSlot,
         customerName: receipt.order.name,
         total: receipt.order.total,
       })
+      if (autoPrint) {
+        try { printReceipt(receipt.order) }
+        catch { setError("Your order is saved. Use Print order slip in My Orders to print again.") }
+      }
     } catch (err) {
       setError((err as Error).message)
+      if (student && err instanceof ApiError && err.status === 401) onStudentExpired()
       void loadMenu()
     } finally {
       submitting.current = false
@@ -481,8 +542,9 @@ export default function ModernApp() {
         <div className="container header-content">
           <button
             className="brand"
-            onClick={() => setPage("menu")}
-            aria-label="Lian Cafeteria home"
+            onClick={() => setPage("staff")}
+            aria-label="Open staff account"
+            title="Staff sign in / dashboard"
           >
             <span className="brand-icon">
               <UtensilsCrossed size={23} />
@@ -516,9 +578,10 @@ export default function ModernApp() {
           </nav>
         </div>
       </header>
+      {studentControls}
       <div className="container">
         <p className="sample-notice">
-          9 sample food stalls · Sample prices for students and teachers. AI-generated food photos are illustrative; actual servings may differ.
+          9 sample food stalls · Sample prices for students and teachers. AI-generated food photos are illustrative; actual servings may differ. Calories are sample estimates per serving.
         </p>
       </div>
       <main id="main" className="container main-content">
@@ -556,7 +619,7 @@ export default function ModernApp() {
                   <span>Simple ordering.</span>
                 </h1>
                 <p>
-                  Budget-friendly choices for students and teachers. Mix meals, snacks, and drinks from 9 stalls, then pay and collect at each store.
+                  Budget-friendly choices for students and teachers. Mix meals, snacks, and drinks from 9 stalls, then pay and collect at the central counter.
                 </p>
                 <a className="primary" href="#menu">
                   Browse menu <ArrowRight size={17} />
@@ -765,6 +828,7 @@ export default function ModernApp() {
                               {item.name}
                             </button>
                             <p>{item.description}</p>
+                            {item.caloriesKcal != null && <p className="food-calories">Est. {item.caloriesKcal} kcal / serving</p>}
                             <div className="food-bottom">
                               <strong>{money(item.price)}</strong>
                               <button
@@ -865,6 +929,7 @@ export default function ModernApp() {
                               {line.item?.name || "Item no longer available"}
                             </h3>
                             <p className="cart-store-name">{storeName(line.item?.storeId)}</p>
+                            {line.item?.caloriesKcal != null && <p className="food-calories">Est. {line.item.caloriesKcal * line.quantity} kcal · {line.quantity} {line.quantity === 1 ? "serving" : "servings"}</p>}
                             <p>
                               {line.item
                                 ? money(line.item.price) + " each"
@@ -932,6 +997,13 @@ export default function ModernApp() {
                       className="panel checkout-form"
                     >
                       <h2>Order details</h2>
+                      {student ? <p className="checkout-identity">Student · SR {student.student.srCode}</p> : <label>
+                        Ordering as
+                        <select value={customerType} disabled={busy} onChange={event => { setCustomerType(event.target.value as "teacher" | "guest"); requestId.current = secureReference() }}>
+                          <option value="guest">Guest</option><option value="teacher">Teacher</option>
+                        </select>
+                      </label>}
+                      {!student && customerType === "teacher" && <TeacherIdScan disabled={busy} />}
                       <label>
                         Your name
                         <input
@@ -948,6 +1020,12 @@ export default function ModernApp() {
                           }}
                         />
                       </label>
+                      <div className="seating-status" role="status">
+                        <span>Dining room now</span>
+                        <strong className={`seat-badge seat-${seatingStatus ?? "unknown"}`}>
+                          {seatingStatus ? seatingLabels[seatingStatus] : "Awaiting staff update"}
+                        </strong>
+                      </div>
                       <fieldset disabled={busy}>
                         <legend>Order type</legend>
                         <div className="order-types">
@@ -979,6 +1057,29 @@ export default function ModernApp() {
                             </label>
                           ))}
                         </div>
+                      </fieldset>
+                      <label>
+                        Pickup window (Philippine time)
+                        <select value={pickupStart} disabled={busy} required onChange={event => {
+                          setPickupStart(event.target.value)
+                          requestId.current = secureReference()
+                        }}>
+                          <option value="">Choose a pickup time</option>
+                          {pickupStart && !pickupSlots.some(slot => slot.start === pickupStart) &&
+                            <option value={pickupStart}>Previously selected window · closed</option>}
+                          {pickupSlots.map(slot => <option key={slot.start} value={slot.start} disabled={!slot.remaining && slot.start !== pickupStart}>
+                            {pickupWindowLabel(slot)}{slot.remaining ? "" : " · Full"}
+                          </option>)}
+                        </select>
+                      </label>
+                      <p className="pickup-hint">Go to the counter during your pickup window once your order is ready.</p>
+                      <fieldset disabled={busy}>
+                        <legend>Payment method at the central counter</legend>
+                        <div className="order-types">{(["cash","gcash"] as const).map(method => <label key={method} className={paymentMethod === method ? "chosen" : ""}>
+                          <input type="radio" name="payment-method" value={method} checked={paymentMethod === method} onChange={() => { setPaymentMethod(method); requestId.current = secureReference() }} />
+                          <span><strong>{method === "cash" ? "Cash" : "GCash"}</strong><small>{method === "cash" ? "Pay at the counter" : "Staff confirms payment"}</small></span>
+                        </label>)}</div>
+                        {paymentMethod === "gcash" && <p className="gcash-checkout-note">Ask the central counter for its GCash QR or number. Staff checks the total received and records each stall’s allocation. This app does not transfer money.</p>}
                       </fieldset>
                       <label>
                         Notes <span className="muted">(optional)</span>
@@ -1035,8 +1136,9 @@ export default function ModernApp() {
                     <strong>{money(total)}</strong>
                   </div>
                   <p className="payment-note">
-                    Pay and collect at each store · No online payment
+                    Cash or manual GCash · Pay and collect at the central counter
                   </p>
+                  {page === "checkout" && <label className="check-label print-preference"><input type="checkbox" checked={autoPrint} disabled={busy} onChange={event => setAutoPrint(event.target.checked)} />Print order slip after placing order</label>}
                   {cart.length >= MAX_DISTINCT_ITEMS && <p className="text-error" role="status">{cartLimitMessage}</p>}
                   {invalid && (
                     <p className="text-error">
@@ -1045,18 +1147,21 @@ export default function ModernApp() {
                   )}
                   {page === "cart" ? (
                     <button
+                      key="continue-to-checkout"
+                      type="button"
                       className="primary full"
                       disabled={invalid || overCartLimit || loading || !!menuError}
-                      onClick={() => setPage("checkout")}
+                      onClick={(event) => { event.preventDefault(); setPage("checkout") }}
                     >
                       Continue to checkout <ArrowRight size={17} />
                     </button>
                   ) : (
                     <button
+                      key="place-order"
                       className="primary full"
                       type="submit"
                       form="checkout-form"
-                      disabled={busy || invalid || overCartLimit || !!menuError}
+                      disabled={busy || invalid || overCartLimit || !!menuError || !pickupStart}
                     >
                       {busy ? (
                         <>
@@ -1098,11 +1203,13 @@ export default function ModernApp() {
               </div>
             ) : (
               <div className="orders-list">
-                {receipts.map(({ order }) => (
+                {receipts.map(({ order, token }) => (
                   <article className="panel order-card" key={order.id}>
                     <div className="order-heading">
                       <div>
                         <span className="eyebrow">{order.id}</span>
+                        {order.pickupNumber && <p className="pickup-number">Pickup {order.pickupNumber}</p>}
+                        {order.pickupSlot && <p className="pickup-hint">{pickupWindowLabel(order.pickupSlot)}</p>}
                         <h2>{order.name}</h2>
                         <p>
                           {new Date(order.createdAt).toLocaleString("en-PH")} ·{" "}
@@ -1138,14 +1245,17 @@ export default function ModernApp() {
                       {order.status === "queued"
                         ? "Your order has been sent. Please wait for staff to confirm it."
                         : order.status === "ready"
-                          ? "Your order is ready. Check each store below for pickup and payment."
+                          ? (order.pickupSlot
+                            ? "Your order is ready. Show your pickup number at the central counter during your window. If it has passed, you can collect now."
+                            : "Your order is ready. Show your order reference, pay any balance and collect at the central counter.")
                           : order.status === "cancelled"
                             ? "This order was cancelled. Place a new order anytime or ask at the counter for details."
                             : order.status === "completed"
                               ? "Your available items have been collected. Check any cancelled store items below."
-                              : "Stores prepare their items separately. Check the status at each stall below."}
+                              : "Stalls prepare their items separately. Staff coordinates pickup at the central counter."}
                     </p>
                     <OrderStores order={order}/>
+                    <DemoQr order={order} authorization={student?.token || token}/>
                     {order.notes && (
                       <p className="muted">Note: {order.notes}</p>
                     )}
@@ -1153,14 +1263,16 @@ export default function ModernApp() {
                       <span>{(order.amountDue ?? order.total) !== order.total ? `Original total ${money(order.total)} · Active items` : 'Total across stores'}</span>
                       <strong>{money(order.amountDue ?? order.total)}</strong>
                     </div>
+                    <div className="pos-order-summary"><span>Recorded paid <strong>{money(paymentSummary(order).paid)}</strong></span><span>{paymentSummary(order).unrecorded ? 'Payment not recorded' : 'Balance'} <strong>{paymentSummary(order).unrecorded ? 'Unrecorded' : money(paymentSummary(order).balance)}</strong></span></div>
                     <div className="order-actions">
                       <button
                         className="secondary"
-                        onClick={() => window.print()}
+                        type="button"
+                        onClick={() => { try { printReceipt(order) } catch { setError("Could not open printing. Please try again.") } }}
                       >
-                        Print order summary
+                        Print order slip
                       </button>
-                      {["queued", "preparing"].includes(order.status) && (
+                      {["queued", "preparing"].includes(order.status) && !orderStores(order).some(part => ["queued","preparing"].includes(part.status) && !!part.payment) && (
                         <button
                           className="danger-button"
                           onClick={() => setCancelTarget(order)}
@@ -1175,9 +1287,10 @@ export default function ModernApp() {
             )}
           </>
         )}
-        {page === "staff" && <Staff menu={menu} stores={stores} onMenuChange={loadMenu} />}
+        {page === "staff" && <Staff menu={menu} stores={stores} onMenuChange={loadMenu} seatingStatus={seatingStatus} onSeatingChange={setSeatingStatus} />}
       </main>
       <footer className="container footer">
+        <a href="/demo-scan">Demo QR scanner</a>
         <span>
           Lian Cafeteria <span className="footer-campus">· BSU Nasugbu</span>
         </span>
@@ -1214,6 +1327,8 @@ export default function ModernApp() {
             <h2>{detail.name}</h2>
             <p className="food-store-name">{storeName(detail.storeId)}</p>
             <p>{detail.description}</p>
+            {detail.caloriesKcal != null && <p className="food-calories">Estimated energy: {detail.caloriesKcal} kcal per serving</p>}
+            <p className="nutrition-note">Sample portion estimate. Actual calories vary with serving size, ingredients and preparation. Meals described with rice include rice; soup-only items exclude extra rice.</p>
             <p className="muted">
               For allergy or dietary questions, please ask staff before
               ordering.
@@ -1489,6 +1604,8 @@ export default function ModernApp() {
             {confirmedAction.kind === "ordered" && (
               <>
                 <span className="eyebrow">{confirmedAction.orderId}</span>
+                {confirmedAction.pickupNumber && <p className="pickup-number">Pickup {confirmedAction.pickupNumber}</p>}
+                {confirmedAction.pickupSlot && <p className="pickup-hint">{pickupWindowLabel(confirmedAction.pickupSlot)}</p>}
                 <h2>Order sent!</h2>
                 <p>
                   Thanks, <strong>{confirmedAction.customerName}</strong>. Your
