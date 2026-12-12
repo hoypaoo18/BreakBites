@@ -579,11 +579,6 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
         </div>
       </header>
       {studentControls}
-      <div className="container">
-        <p className="sample-notice">
-          9 sample food stalls · Sample prices for students and teachers. AI-generated food photos are illustrative; actual servings may differ. Calories are sample estimates per serving.
-        </p>
-      </div>
       <main id="main" className="container main-content">
         {storageError && (
           <p className="error" role="alert">
@@ -632,6 +627,15 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
                 </div>
               </div>
             </section>
+            <details className="my-4 rounded-xl border border-[#e1e8df] bg-white px-5 py-4 text-sm">
+              <summary className="cursor-pointer font-semibold text-[var(--green)]">How to order</summary>
+              <ol className="mt-3 list-decimal space-y-1 pl-5 leading-relaxed text-[var(--muted)]">
+                <li>Choose food from any stall and add it to your cart.</li>
+                <li>Check seat availability, choose dine-in or takeout, and pick a pickup window.</li>
+                <li>Check My Orders. When your food is ready, show your pickup number at the central counter.</li>
+              </ol>
+              <p className="mt-3 text-xs text-[var(--muted)]">Use a sample name for practice orders.</p>
+            </details>
             <section className="stores-section" aria-labelledby="stores-title">
               <div className="section-heading">
                 <div>
@@ -1175,9 +1179,6 @@ export default function ModernApp({ student, onStudentExpired, studentControls }
                       )}
                     </button>
                   )}
-                  <p className="summary-foot">
-                    Check the sample prices before ordering.
-                  </p>
                 </aside>
               </div>
             )}
